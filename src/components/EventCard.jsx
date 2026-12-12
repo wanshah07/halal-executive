@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { downloadIcs } from '../lib/ics'
 import { t } from '../lib/i18n'
 import { safeUrl } from '../lib/safe'
 import { fmtDateTime } from '../lib/util'
@@ -10,7 +11,7 @@ import { ICON, ArrowUpRight } from './Icon'
 // most), and the Register button always at the bottom, even when the event has no details
 // or no link yet. The details (kind, venue, description) are hidden until the cursor is on
 // the card; on a touch screen or with a keyboard the Details button opens them.
-export default function EventCard({ lang, title, url, file, date, venue, description, link, chip, action, className = '', priority = false }) {
+export default function EventCard({ lang, title, url, file, date, venue, description, link, chip, action, cal, className = '', priority = false }) {
   const [open, setOpen] = useState(false)
   const fine = typeof window !== 'undefined' && !!window.matchMedia && window.matchMedia('(hover: hover) and (pointer: fine)').matches
   const reg = safeUrl(link)
@@ -39,6 +40,7 @@ export default function EventCard({ lang, title, url, file, date, venue, descrip
           {action || (reg
             ? <a className="btn-brand w-full justify-center" href={reg} target="_blank" rel="noreferrer">{t(lang, 'register')} <ArrowUpRight {...ICON} size={15} /></a>
             : <button type="button" disabled title={t(lang, 'ev_nolink')} className="btn w-full cursor-not-allowed justify-center opacity-50">{t(lang, 'register')}</button>)}
+          {cal && cal.date_start && <button type="button" className="mt-2 w-full text-center text-xs font-medium text-brand-700 underline underline-offset-2" onClick={() => downloadIcs({ ...cal, title })}>{t(lang, 'ev_cal')}</button>}
         </div>
       </div>
     </article>

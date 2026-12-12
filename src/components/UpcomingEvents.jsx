@@ -36,7 +36,7 @@ export default function UpcomingEvents({ lang, events, posters = [], setTab }) {
         className="flex gap-4 overflow-x-auto snap-x snap-mandatory scroll-smooth pb-2 -mx-1 px-1 lg:grid lg:grid-cols-4 lg:overflow-visible lg:snap-none lg:pb-0 lg:mx-0 lg:px-0 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         {up.map((e) => (
           <EventCard key={e.id} lang={lang} className="snap-start shrink-0 w-[82%] sm:w-[46%] lg:w-auto" url={e.poster_url} file={e.poster_file} title={title(e)}
-            date={fmtDateTime(e.date_start, lang)} venue={e.venue} description={e.description} link={e.link} />
+            date={fmtDateTime(e.date_start, lang)} venue={e.venue} description={e.description} link={e.link} cal={e} />
         ))}
         {ps.map((p, i) => (
           <EventCard key={'p' + i} lang={lang} className="snap-start shrink-0 w-[82%] sm:w-[46%] lg:w-auto" url={p.url} file={safeUrl(p.link) || p.file} title={p.title || t(lang, 'poster')}

@@ -1,0 +1,43 @@
+name: Second watcher
+# Independent of Apps Script: once an hour GitHub reads the public feed and opens ONE issue when a collector,
+# the pipeline or the feed itself has stopped, and closes it when all is well. Not the pipeline (rule 14: no cron
+# in pipeline.yml); this job writes nothing to the Sheet.
+on:
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+  issues: write
+concurrency: { group: second-watch, cancel-in-progress: true }
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      HE_API_URL: ${{ secrets.HE_API_URL }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - run: pip install -q requests
+      - name: Check
+        working-directory: pipeline
+        shell: bash
+        run: |
+          set +e
+          python second_watch.py > /tmp/watch.txt; rc=$?
+          cat /tmp/watch.txt
+          open=$(gh api "repos/${{ github.repository }}/issues?state=open&labels=watch&per_page=1" --jq '.[0].number // empty')
+          if [ "$rc" = 3 ]; then
+            body="$(printf 'Found by the hourly second watcher (GitHub, independent of Apps Script):\n\n'; sed 's/^/- /' /tmp/watch.txt; printf '\nAdmin: https://halalexecutive.kkmhalalconsultant.com/#admin\nThis issue closes itself when everything is running again.')"
+            if [ -z "$open" ]; then
+              gh api "repos/${{ github.repository }}/labels" -f name=watch -f color=d93f0b >/dev/null 2>&1
+              gh api "repos/${{ github.repository }}/issues" -f title="Hub watch: something has stopped" -f body="$body" -f "labels[]=watch" --jq '.html_url'
+            fi
+          elif [ "$rc" = 0 ] && [ -n "$open" ]; then
+            gh api "repos/${{ github.repository }}/issues/$open/comments" -f body="All running again." >/dev/null
+            gh api -X PATCH "repos/${{ github.repository }}/issues/$open" -f state=closed >/dev/null
+          fi
+          exit 0

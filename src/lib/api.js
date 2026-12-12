@@ -381,3 +381,19 @@ export async function aiStatus() {
   if (!API_URL) return null
   return fetchJson(`${API_URL}?action=status`, {}, [2000, 5000])
 }
+
+// Readers' feedback (Wan, 12 Dec 2026): a thumb up or down on an FAQ answer, once per browser per answer, and the
+// searches that found nothing. Both are counts only; neither ever blocks or shows an error to the reader.
+const FB_KEY = 'he:fb'
+export const votedOn = (id) => { try { return (JSON.parse(localStorage.getItem(FB_KEY) || '{}'))[id] || '' } catch { return '' } }
+export function sendFeedback(id, v) {
+  try { const m = JSON.parse(localStorage.getItem(FB_KEY) || '{}'); if (m[id]) return; m[id] = v; localStorage.setItem(FB_KEY, JSON.stringify(m)) } catch { /* private window: the vote still counts once */ }
+  post('feedback', { id, v }).catch(() => {})
+}
+const missed = new Set()
+export function logSearchMiss(q) {
+  const k = String(q || '').trim().toLowerCase().slice(0, 60)
+  if (k.length < 3 || missed.has(k) || missed.size > 20) return
+  missed.add(k)
+  post('search_miss', { q: k }).catch(() => {})
+}

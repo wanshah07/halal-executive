@@ -822,3 +822,20 @@
     unapproved entry with no answer text back to drafts. Tests: `pipeline/test_events_one_row.py`. Checked the same day and clean: all 11 public routes at 390 and
     1366 px (no console error, no failed request, no sideways scroll, no marker), no `[SAHKAN]` and no expired news in the feed, WhatsApp `baileys-1` and Telegram
     CONNECTED. `find_sources.py` has printed "0 open points" on every run since 22 Nov, so it has still never been exercised on a real point.
+64. **Seven additions on Wan's "all except 1"** (12 Dec 2026; the list was: daily report, second watcher, weekly backup, feedback, missed searches, OCR, calendar).
+    Code.gs (needs the paste + a new version, and `installTriggers()` run ONCE for the two new timers): `dailyDigest` (~8 am, one e-mail to `ADMIN_EMAILS`: each
+    collector's state, phases failed in 24 h, messages waiting or in error, what is new, drafts, certificates with no details, certificates expiring in 30 days, missed
+    searches, answers marked not helpful; Admin button `digest_now`); `weeklyBackup` (Sunday ~4 am, a copy of the whole Sheet in Drive `95 Backups`, newest 8 kept, older
+    ones to the Drive bin; Admin button `backup_now`); tabs `Feedback` (id, up, down) and `Searches` (q, count), written only by the public actions `feedback` and
+    `search_miss` through `counterBump` (script lock, `cellSafe`, 5000-row ceiling, rate-limited): COUNTS ONLY, no reader id; a search is stored lower-case, 60 characters,
+    with e-mail addresses and numbers of 5+ digits removed. Admin -> "What readers tell us" (`InsightsBox`, actions `insights`, `insight_clear`). Page: "Was this
+    helpful? Yes / No" under an OPEN FAQ answer (one vote per browser per answer, `he:fb` in localStorage), a search with no result left 3 s on screen is logged once,
+    "Add to calendar" on every event card (`src/lib/ics.js`: midnight in Malaysia = all-day, else timed until `date_end` or 2 h). Pipeline: `find_sources.py` reads scanned
+    PDFs with Tesseract (eng+msa, 12 pages a file, 40 a run; a JAKIM pekeliling read in 7 s in the build session), which removes rule 62's "no OCR" limit;
+    `.github/workflows/watch.yml` + `pipeline/second_watch.py`, hourly on GitHub's own clock and independent of Apps Script: a collector silent or not CONNECTED for
+    60 minutes, no pipeline log for 90, the last 6 phases all failed, or the feed not answering twice opens ONE issue labelled `watch` (GitHub e-mails the owner) and
+    closes it when all is well; it writes nothing to the Sheet and is not a pipeline cron (rule 14). Tested: the Code.gs functions against a fake Sheet (votes, search
+    cleaning, digest text, clear), the page in Chromium on the built site (vote posts once, .ics downloads with the Malaysian day, missed search posts), watcher and
+    events unit tests, the watcher against the live feed (healthy). NOT tested: the real e-mail, the real Drive copy, the triggers, and the issue being opened on GitHub.
+    Brave Search API (item 1) is NOT free any more: a card is required and each account gets about $5 of credit a month, roughly 1,000 searches, which this job would
+    stay inside; Wan's condition was "if free", so no key was added.

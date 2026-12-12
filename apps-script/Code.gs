@@ -51,6 +51,10 @@ var TABS = {
   // Halal job vacancies (Wan, 20 Oct 2026): from the WhatsApp and Telegram
   // groups or typed in Admin. Deleted for good 5 working days after they appeared
   // (Wan, 25 Oct 2026), or a day after closing_date when that comes first.
+  // What readers tell us (Wan, 12 Dec 2026): a thumb up or down per FAQ answer, and the searches that found nothing.
+  // Counts only: no reader id, no IP, and a search is stored without numbers or e-mail addresses.
+  Feedback:   ['id','up','down','updated_at'],
+  Searches:   ['q','count','last_at'],
   Vacancies:  ['id','title','title_bm','employer','location','state','job_type','salary','requirements','description','apply_link','apply_email','apply_phone','closing_date','category','poster_url','poster_file','status','source','created_at','published_at','updated_at'],
 };
 
@@ -334,6 +338,8 @@ function doPost(e) {
     // the model bill or flood an inbox.
     if (a === 'chat') { if (!anonLlmAllow('chat', 30, 60, body)) return json({ ok: false, error: 'Busy, try again in a minute.' }); return json(chat(body)); }
     if (a === 'ask') { if (!anonLlmAllow('ask', 40, 60, body)) return json({ ok: false, error: 'Busy, try again in a minute.' }); return json(askReferences(body)); }
+    if (a === 'feedback') { if (!rate('feedback', 120, 60)) return json({ ok: false, error: 'Busy, try again in a minute.' }); return json(feedbackAdd(body.id, body.v)); }
+    if (a === 'search_miss') { if (!rate('search_miss', 60, 60)) return json({ ok: true }); return json(searchMiss(body.q)); }
     if (a === 'login_request') return json(loginRequest(body.email));
     if (a === 'login_verify') return json(loginVerify(body.email, body.code));
     if (a === 'logout') { if (body.session) props().deleteProperty(sessKey(body.session)); return json({ ok: true }); }
@@ -381,6 +387,10 @@ function doPost(e) {
     if (a === 'pipeline_status') { needAdmin(); return json(pipelineStatus()); }
     if (a === 'wa_link')      { needAdmin(); return json(waLink()); }                // the QR and state of the WhatsApp collector
     if (a === 'wa_cmd')       { needAdmin(); return json(waCmd(String(body.cmd || ''), body.phone)); }
+    if (a === 'insights')     { needAdmin(); return json(insights()); }
+    if (a === 'insight_clear') { needAdmin(); return json(insightClear(String(body.kind || ''), String(body.key || ''))); }
+    if (a === 'digest_now')   { needAdmin(); return json({ ok: true, sent: dailyDigest() }); }
+    if (a === 'backup_now')   { needAdmin(); return json(weeklyBackup()); }
     if (a === 'requeue_files') { needAdmin(); return json(requeueFiles()); } // writes only status cells, no lock
     if (a === 'event_from_poster') { needAdmin(); return json(eventFromPoster(body)); } // stores the poster and reads it; no Sheet write
     if (a === 'faq_rephrase')  { needAdmin(); return json(faqRephrase(body)); } // model call, no Sheet write
@@ -841,7 +851,7 @@ function tickOrganise() { dispatchRun('organise'); }
 function tickFacebook() { dispatchRun('process_facebook'); }
 function tickReferences() { dispatchRun('references'); }
 function installTriggers() {
-  var mine = ['tickPipeline', 'tickNews', 'tickOrganise', 'tickFacebook', 'tickReferences', 'tickWatch'];
+  var mine = ['tickPipeline', 'tickNews', 'tickOrganise', 'tickFacebook', 'tickReferences', 'tickWatch', 'dailyDigest', 'weeklyBackup'];
   ScriptApp.getProjectTriggers().forEach(function (t) { if (mine.indexOf(t.getHandlerFunction()) >= 0) ScriptApp.deleteTrigger(t); });
   ScriptApp.newTrigger('tickPipeline').timeBased().everyMinutes(30).create();   // messages, uploads, references, facts
   ScriptApp.newTrigger('tickNews').timeBased().everyHours(6).create();          // halal news
@@ -849,6 +859,8 @@ function installTriggers() {
   ScriptApp.newTrigger('tickFacebook').timeBased().atHour(2).everyDays(1).create(); // Facebook pass, ~2 am MYT
   ScriptApp.newTrigger('tickReferences').timeBased().everyHours(3).create();    // review the references until complete
   ScriptApp.newTrigger('tickWatch').timeBased().everyMinutes(10).create();      // WhatsApp linked? runs passing?
+  ScriptApp.newTrigger('dailyDigest').timeBased().atHour(8).everyDays(1).create();   // one health e-mail, ~8 am
+  ScriptApp.newTrigger('weeklyBackup').timeBased().onWeekDay(ScriptApp.WeekDay.SUNDAY).atHour(4).create(); // copy of the Sheet, Sunday ~4 am
   Logger.log('Triggers installed: every 10 min (watchdog), 30 min, 3 h, 6 h, daily 2 am and 3 am.');
 }
 
@@ -2344,6 +2356,101 @@ function waCmd(cmd, phone) {
   if (cmd === 'pair') { phone = String(phone || '').replace(/\D/g, ''); if (!/^\d{9,15}$/.test(phone)) throw new Error('Type the WhatsApp number with its country code, digits only, for example 60123456789.'); rec.phone = phone; }
   props().setProperty('wacmd_whatsapp', JSON.stringify(rec));
   return { ok: true, cmd: cmd };
+}
+
+// =====================================================================
+// Readers' feedback, missed searches, daily digest, weekly backup (Wan, 12 Dec 2026).
+// =====================================================================
+// One row per key in a two-or-more column counter tab; `bump` gets the row's values and returns the new ones.
+function counterBump(tab, key, bump) {
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(8000)) return false;
+  try {
+    var sh = sheet(tab), n = sh.getLastRow() - 1, w = TABS[tab].length, at = -1;
+    if (n > 0) { var keys = sh.getRange(2, 1, n, 1).getValues(); for (var i = 0; i < n; i++) if (String(keys[i][0]) === key) { at = i + 2; break; } }
+    if (at < 0) { if (n >= 5000) return false; sh.appendRow(bump(null).map(cellSafe)); }   // a ceiling, so the tab cannot be flooded
+    else sh.getRange(at, 1, 1, w).setValues([bump(sh.getRange(at, 1, 1, w).getValues()[0]).map(cellSafe)]);
+    return true;
+  } finally { lock.releaseLock(); }
+}
+// A thumb up or down on one published FAQ answer. The page lets a browser vote once per answer; here it is a count.
+function feedbackAdd(id, v) {
+  id = String(id || '').slice(0, 20); v = v === 'down' ? 'down' : v === 'up' ? 'up' : '';
+  if (!/^FAQ-[\w-]+$/.test(id) || !v) return { ok: false, error: 'bad request' };
+  var now = new Date().toISOString();
+  counterBump('Feedback', id, function (r) { var up = r ? Number(r[1]) || 0 : 0, down = r ? Number(r[2]) || 0 : 0; return [id, up + (v === 'up' ? 1 : 0), down + (v === 'down' ? 1 : 0), now]; });
+  return { ok: true };
+}
+// A search on the page that found nothing. Kept as words only: numbers of 5 digits or more and e-mail addresses are
+// taken out, so a phone number or an IC typed into the box is never stored.
+function searchMiss(q) {
+  q = String(q || '').toLowerCase().replace(/\S+@\S+/g, ' ').replace(/\d{5,}/g, ' ').replace(/[^a-z0-9À-ɏ\s'&()-]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60);
+  if (q.length < 3) return { ok: true };
+  var now = new Date().toISOString();
+  counterBump('Searches', q, function (r) { return [q, (r ? Number(r[1]) || 0 : 0) + 1, now]; });
+  return { ok: true };
+}
+function insights() {
+  var faq = {}; readTab('FAQ').forEach(function (r) { faq[String(r.id)] = r; });
+  var fb = readTab('Feedback').map(function (r) { var f = faq[String(r.id)] || {}; return { id: String(r.id), up: Number(r.up) || 0, down: Number(r.down) || 0, question: String(f.question_en || f.question_bm || ''), status: String(f.status || 'gone'), updated_at: r.updated_at }; });
+  var low = fb.filter(function (x) { return x.down > 0; }).sort(function (a, b) { return (b.down - b.up) - (a.down - a.up) || b.down - a.down; }).slice(0, 40);
+  var se = readTab('Searches').map(function (r) { return { q: String(r.q), count: Number(r.count) || 0, last_at: r.last_at }; }).sort(function (a, b) { return b.count - a.count; }).slice(0, 60);
+  var votes = fb.reduce(function (a, x) { a.up += x.up; a.down += x.down; return a; }, { up: 0, down: 0 });
+  return { ok: true, low: low, searches: se, votes: votes, rated: fb.length };
+}
+function insightClear(kind, key) {
+  var tab = kind === 'search' ? 'Searches' : kind === 'feedback' ? 'Feedback' : '';
+  if (!tab || !key) throw new Error('bad request');
+  var sh = sheet(tab), n = sh.getLastRow() - 1;
+  if (n > 0) { var keys = sh.getRange(2, 1, n, 1).getValues(); for (var i = n - 1; i >= 0; i--) if (String(keys[i][0]) === key) sh.deleteRow(i + 2); }
+  return { ok: true };
+}
+
+// One e-mail a day, ~8 am: is everything running, what was read, what failed, what waits for the admin.
+function dailyDigest() {
+  var now = Date.now(), day = 24 * 3600000, lines = [], warn = [];
+  var age = function (ts) { var m = Math.round((now - Date.parse(ts)) / 60000); return isNaN(m) ? 'unknown' : m < 90 ? m + ' min ago' : Math.round(m / 60) + ' h ago'; };
+  var hb = collectorStatus();
+  Object.keys(hb).sort().forEach(function (k) {
+    var h = hb[k], stale = now - Date.parse(h.ts) > 20 * 60000, bad = stale || (h.state && h.state !== 'CONNECTED');
+    lines.push((bad ? '!! ' : 'ok ') + k + ': ' + (stale ? 'no check-in since ' + age(h.ts) : (h.state || 'checked in') + ', ' + age(h.ts)) + (h.last_msg ? '; last group message ' + age(h.last_msg) : ''));
+    if (bad) warn.push(k + ' is not connected');
+  });
+  var runs = readTab('Runs').filter(function (r) { return now - Date.parse(r.ts) < day; });
+  var failed = runs.filter(function (r) { return String(r.ok) !== 'true' && r.ok !== true; });
+  lines.push('', 'Pipeline, last 24 h: ' + runs.length + ' phases, ' + failed.length + ' failed' + (failed.length ? ' (' + failed.slice(-3).map(function (r) { return r.job + ': ' + String(r.error).slice(0, 80); }).join(' | ') + ')' : ''));
+  if (failed.length > 3) warn.push(failed.length + ' pipeline phases failed');
+  var rs = rawStats();
+  lines.push('Messages: ' + (rs.new || 0) + ' waiting, ' + (rs.files_waiting || 0) + ' files waiting, ' + (rs.error || 0) + ' could not be read after 3 tries');
+  var fresh = function (tab, f) { return readTab(tab).filter(function (r) { return now - Date.parse(r[f || 'created_at']) < day; }).length; };
+  lines.push('New in 24 h: ' + fresh('FAQ') + ' FAQ, ' + fresh('Events') + ' events, ' + fresh('Certificates') + ' certificates, ' + fresh('Vacancies') + ' vacancies, ' + fresh('News', 'fetched_at') + ' news');
+  var rv = reviewList(), drafts = 0, todo = [];
+  REVIEW_TABS.forEach(function (t) { var n = ((rv.drafts || {})[t] || []).length; drafts += n; if (n) todo.push(n + ' ' + t); });
+  var certs = readTab('Certificates'), unread = certs.filter(function (c) { return !String(c.company || '').trim() && String(c.status) !== 'hidden'; }).length;
+  var soon = certs.filter(function (c) { var t = Date.parse(c.valid_to); return t && t > now && t - now < 30 * day; });
+  var notes = (rv.to_confirm || []).length;
+  lines.push('', 'Waiting for you: ' + (todo.length ? todo.join(', ') + ' in Drafts' : 'no drafts') + '; ' + unread + ' certificates with no details read; ' + notes + ' FAQ with points not yet in the references');
+  if (soon.length) lines.push('Certificates expiring within 30 days: ' + soon.map(function (c) { return String(c.company).slice(0, 40) + ' (' + String(c.valid_to).slice(0, 10) + ')'; }).join('; '));
+  try {
+    var ins = insights();
+    if (ins.searches.length) lines.push('', 'Searched and not found: ' + ins.searches.slice(0, 8).map(function (x) { return x.q + ' (' + x.count + ')'; }).join(', '));
+    if (ins.low.length) lines.push('Answers readers marked not helpful: ' + ins.low.slice(0, 5).map(function (x) { return x.id + ' (' + x.down + ' down, ' + x.up + ' up)'; }).join(', '));
+  } catch (e) { /* tabs not made yet */ }
+  var to = (adminEmails().length ? adminEmails() : [Session.getEffectiveUser().getEmail()]).join(',');
+  MailApp.sendEmail({ to: to, subject: 'Malaysian Halal Practitioners Hub daily report: ' + (warn.length ? warn.join('; ') : 'all running'), body: lines.join('\n') + '\n\nAdmin: https://halalexecutive.kkmhalalconsultant.com/#admin' });
+  return to.split(',').length;
+}
+
+// A copy of the whole spreadsheet in Drive "95 Backups", Sundays ~4 am; the newest 8 are kept.
+function weeklyBackup() {
+  var f = folder('95 Backups'), name = 'Halal Executive backup ' + Utilities.formatDate(new Date(), 'Asia/Kuala_Lumpur', 'yyyy-MM-dd HHmm');
+  var copy = DriveApp.getFileById(ss().getId()).makeCopy(name, f);
+  var all = [], it = f.getFiles();
+  while (it.hasNext()) { var x = it.next(); if (/^Halal Executive backup /.test(x.getName())) all.push(x); }
+  all.sort(function (a, b) { return b.getDateCreated() - a.getDateCreated(); });
+  all.slice(8).forEach(function (x) { x.setTrashed(true); });
+  props().setProperty('last_backup', JSON.stringify({ at: new Date().toISOString(), name: name, kept: Math.min(all.length, 8) }));
+  return { ok: true, name: name, kept: Math.min(all.length, 8), url: copy.getUrl() };
 }
 
 function collectorStatus() {

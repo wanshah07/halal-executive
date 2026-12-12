@@ -108,18 +108,46 @@ def html_text(raw):
     return html.unescape(re.sub(r"\s+", " ", title.group(1)).strip()) if title else "", t, links
 
 
+OCR_PAGES_LEFT = [40]   # scanned pages read per run: Tesseract takes a few seconds a page
+
+
 def pdf_pages(data):
+    """[(page, text)]. A scanned PDF (several JAKIM pekeliling have no text layer) is read with Tesseract
+    (eng+msa), up to 12 pages a file and 40 a run; read once, the text stays in the 7-day cache."""
     from pypdf import PdfReader
     r = PdfReader(io.BytesIO(data))
-    out = []
+    if r.is_encrypted:
+        try:
+            r.decrypt("")   # locked against editing only: an empty password opens it for reading
+        except Exception:  # noqa: BLE001
+            return []
+    out, blank = [], []
     for i, p in enumerate(r.pages[:MAX_PAGES_PER_PDF], 1):
         try:
             tx = re.sub(r"\s+", " ", p.extract_text() or "").strip()
         except Exception:  # noqa: BLE001  a page that will not decode is skipped, not fatal
             tx = ""
-        if tx:
+        if len(tx) >= 40:
             out.append((i, tx))
-    return out
+        else:
+            blank.append(i)
+    blank = blank[:12]
+    if blank and OCR_PAGES_LEFT[0] >= len(blank):
+        try:
+            import index_references as ir
+            if ir.ensure_tesseract():
+                from pdf2image import convert_from_bytes
+                import pytesseract
+                print(f"  OCR for {len(blank)} scanned pages")
+                for n in blank:
+                    OCR_PAGES_LEFT[0] -= 1
+                    img = convert_from_bytes(data, dpi=170, first_page=n, last_page=n)[0]
+                    tx = re.sub(r"\s+", " ", pytesseract.image_to_string(img, lang="eng+msa")).strip()
+                    if len(tx) >= 40:
+                        out.append((n, tx))
+        except Exception as e:  # noqa: BLE001  no OCR is not an error: the file is simply not read
+            print("  OCR skipped:", type(e).__name__, str(e)[:80])
+    return sorted(out)
 
 
 def fetch(url, cache):

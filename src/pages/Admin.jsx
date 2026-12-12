@@ -620,6 +620,52 @@ function NoticeAdmin({ lang, s, set }) {
   )
 }
 
+// What readers tell us (Wan, 12 Dec 2026): answers marked not helpful, searches that found nothing, and the two
+// buttons for the daily report and the Sheet backup. Needs the Code.gs that knows `insights`.
+function InsightsBox({ lang }) {
+  const [r, setR] = useState(null)
+  const [err, setErr] = useState('')
+  const [msg, setMsg] = useState('')
+  const old = (e) => (/unknown action/i.test(e.message) ? t(lang, 'wa_old_gs') : e.message)
+  const load = () => adminPost('insights').then((x) => { setR(x); setErr('') }).catch((e) => setErr(old(e)))
+  useEffect(() => { load() }, [])
+  const clear = (kind, key) => adminPost('insight_clear', { kind, key }).then(load).catch((e) => setErr(old(e)))
+  const run = (a, done) => { setMsg(t(lang, 'working')); adminPost(a).then((x) => setMsg(done(x))).catch((e) => setMsg(old(e))) }
+  return (
+    <section className="card p-4 space-y-3">
+      <div><h3 className="font-semibold">{t(lang, 'in_title')}</h3><p className="text-sm text-ink-600">{t(lang, 'in_sub')}</p></div>
+      {err && <div className="text-sm text-red-600" role="alert">{err}</div>}
+      {!r && !err && <div className="text-sm text-ink-400">{t(lang, 'loading')}</div>}
+      {r && <>
+        <div className="text-sm">{t(lang, 'in_votes').replace('{u}', r.votes.up).replace('{d}', r.votes.down).replace('{n}', r.rated)}</div>
+        <div>
+          <div className="font-medium text-sm">{t(lang, 'in_low')} ({r.low.length})</div>
+          {!r.low.length && <p className="text-sm text-ink-400">{t(lang, 'in_none')}</p>}
+          <ul className="mt-1 space-y-1">{r.low.map((x) => (
+            <li key={x.id} className="flex items-start justify-between gap-2 text-sm">
+              <span className="[overflow-wrap:anywhere]"><span className="font-mono text-xs">{x.id}</span> · {x.question || x.status} <span className="text-ink-400">({x.down} ✗ · {x.up} ✓)</span></span>
+              <button type="button" className="btn shrink-0" onClick={() => clear('feedback', x.id)}>{t(lang, 'pt_drop')}</button>
+            </li>))}</ul>
+        </div>
+        <div>
+          <div className="font-medium text-sm">{t(lang, 'in_search')} ({r.searches.length})</div>
+          {!r.searches.length && <p className="text-sm text-ink-400">{t(lang, 'in_none')}</p>}
+          <ul className="mt-1 flex flex-wrap gap-2">{r.searches.map((x) => (
+            <li key={x.q} className="inline-flex items-center gap-1 rounded-full border border-line px-2.5 py-1 text-sm">
+              <span className="[overflow-wrap:anywhere]">{x.q}</span><span className="text-ink-400">× {x.count}</span>
+              <button type="button" aria-label={t(lang, 'pt_drop')} className="ml-1 text-ink-400 hover:text-ink-900" onClick={() => clear('search', x.q)}>×</button>
+            </li>))}</ul>
+        </div>
+      </>}
+      <div className="flex flex-wrap gap-2 items-center">
+        <button type="button" className="btn" onClick={() => run('digest_now', () => t(lang, 'in_digest_sent'))}>{t(lang, 'in_digest')}</button>
+        <button type="button" className="btn" onClick={() => run('backup_now', (x) => t(lang, 'in_backup_done').replace('{n}', x.name).replace('{k}', x.kept))}>{t(lang, 'in_backup')}</button>
+        {msg && <span className="text-sm text-ink-600" role="status">{msg}</span>}
+      </div>
+    </section>
+  )
+}
+
 export default function Admin({ lang, data, onSaved, onSession }) {
   const [sess, setSess] = useState(() => { const s = getSession(); return s && s.until > Date.now() ? s : null })
   // Signing in or out in another tab applies here too.
@@ -680,6 +726,7 @@ export default function Admin({ lang, data, onSaved, onSession }) {
 
       <RunNow lang={lang} runs={data && data.runs} stats={data && data.raw_stats} />
       <ProgressBox lang={lang} />
+      <InsightsBox lang={lang} />
       {/* One box for the three robots: who they are, what each reads and writes, and their settings (Wan, 20 Oct 2026). */}
       <div className="card p-5 mb-4 space-y-5">
         <AiTeam lang={lang} runs={data && data.runs} sample={data && data.ai_status} embedded />

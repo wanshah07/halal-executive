@@ -3,9 +3,23 @@ import Segment from '../components/Segment'
 import CategoryFilter, { catChip } from '../components/CategoryFilter'
 import { t } from '../lib/i18n'
 import { fmtDate } from '../lib/util'
-import { loadAnswers, loadAllAnswers } from '../lib/api'
+import { loadAnswers, loadAllAnswers, sendFeedback, votedOn } from '../lib/api'
 import Cover from '../components/Cover'
 import { MessagesSquare } from '../components/Icon'
+
+// "Was this helpful?" under an open answer: one vote per browser per answer, a count on the server.
+function Helpful({ id, lang }) {
+  const [v, setV] = useState(() => votedOn(id))
+  const vote = (x) => { setV(x); sendFeedback(id, x) }
+  if (v) return <div className="mt-2 text-xs text-ink-600" role="status">{t(lang, 'fb_thanks')}</div>
+  return (
+    <div className="mt-2 flex items-center gap-2 text-xs text-ink-600">
+      <span>{t(lang, 'fb_ask')}</span>
+      <button type="button" className="rounded-full border border-line px-2.5 py-1 hover:bg-paper" onClick={() => vote('up')}>{t(lang, 'fb_yes')}</button>
+      <button type="button" className="rounded-full border border-line px-2.5 py-1 hover:bg-paper" onClick={() => vote('down')}>{t(lang, 'fb_no')}</button>
+    </div>
+  )
+}
 
 export default function FAQ({ lang, data, focusId, focusKey, sub }) {
   const [cat, setCat] = useState(sub || 'all')
@@ -67,6 +81,7 @@ export default function FAQ({ lang, data, focusId, focusKey, sub }) {
           <button className="text-left font-semibold leading-snug" onClick={() => setOpen(open === f.id ? null : f.id)}>{q(f)}</button>
           {pending(f) && ansLines}
           {!pending(f) && (open === f.id) && <p className="mt-2 text-sm whitespace-pre-wrap text-ink-900">{a(f)}</p>}
+          {!pending(f) && open === f.id && <Helpful id={f.id} lang={lang} />}
           {!pending(f) && open !== f.id && <p className="mt-2 text-sm text-ink-600 line-clamp-3">{a(f)}</p>}
           <div className="mt-1 text-xs text-ink-400 text-right">{t(lang, 'updated')} {fmtDate(f.updated_at, lang)}</div>
           </div>

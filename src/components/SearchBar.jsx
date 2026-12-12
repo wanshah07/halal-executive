@@ -1,7 +1,7 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { buildIndex, search } from '../lib/search'
 import { t } from '../lib/i18n'
-import { loadAllAnswers, answersPending, wantEverything } from '../lib/api'
+import { loadAllAnswers, answersPending, wantEverything, logSearchMiss } from '../lib/api'
 import { ICON, ArrowUpRight } from './Icon'
 
 export default function SearchBar({ lang, data, onOpen, onAsk }) {
@@ -16,6 +16,12 @@ export default function SearchBar({ lang, data, onOpen, onAsk }) {
   // and the results grow to the full set when they land.
   const want = () => { wantEverything(data).then((w) => loadAllAnswers(w || data)) }
   const pending = !!q && (answersPending(data) || !!(data._missing && data._missing.length))
+  // A search that finds nothing, left on screen for 3 seconds, is counted (words only) so the admin sees what is missing.
+  useEffect(() => {
+    if (!q.trim() || pending || hits.length) return undefined
+    const id = setTimeout(() => logSearchMiss(q), 3000)
+    return () => clearTimeout(id)
+  }, [q, pending, hits.length])
   const label = { faq: t(lang, 'faq'), guidelines: t(lang, 'guidelines'), documents: t(lang, 'documents'), events: t(lang, 'events'), news: t(lang, 'news'), vacancies: t(lang, 'vacancies'), certificates: t(lang, 'certificates'), references: t(lang, 'references') }
   return (
     <div className="relative">
