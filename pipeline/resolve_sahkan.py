@@ -384,7 +384,14 @@ def main():
     # an answer whose text carries no [SAHKAN] marker is published. A point the
     # references could not confirm was already taken OUT of the text and kept in
     # verify_notes for the admin, so what is published only says what the sources say.
-    up = [dict(r, status="published", updated_at=now()) for r in faq if r.get("status") == "draft" and not any(has_marker(r.get(f)) for f in ANSWERS) and str(r.get("question_en") or r.get("question_bm") or "").strip()]
+    filled = lambda r: any(str(r.get(f) or "").strip() for f in ANSWERS)  # noqa: E731
+    up = [dict(r, status="published", updated_at=now()) for r in faq if r.get("status") == "draft" and filled(r) and not any(has_marker(r.get(f)) for f in ANSWERS) and str(r.get("question_en") or r.get("question_bm") or "").strip()]
+    # A published entry with no answer text at all (FAQ-0800, a vacancy question published blank on 11 Nov 2026)
+    # goes back to Drafts, where the admin writes the answer or deletes it. An approved row is the admin's.
+    blank = [dict(r, status="draft", updated_at=now()) for r in faq if r.get("status") == "published" and not r.get("approved_at") and not filled(r)]
+    if blank:
+        he_api.upsert("FAQ", blank)
+        print(f"{len(blank)} published entries with no answer text moved back to drafts: " + ", ".join(str(b['id']) for b in blank)[:200])
     if up:
         he_api.upsert("FAQ", up)
         print(f"{len(up)} drafts with no open marker published")

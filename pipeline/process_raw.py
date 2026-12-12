@@ -323,6 +323,63 @@ def norm_title(s):
     return " ".join(sorted(toks(s)))
 
 
+# ---- One event, one row (12 Dec 2026: seven rows for one UNITI course, two for one Muzakarah) -------------
+# The old key was (title words, first 10 characters of date_start). The Sheet hands a date back as a UTC
+# instant ("2026-12-13T16:00:00.000Z" is 14 Dec in Malaysia) while the model writes "2026-12-14", so the day
+# never matched; and every poster words its title differently ("December 2026 Intake", "Year End Promo").
+MYT = dt.timezone(dt.timedelta(hours=8))
+
+
+def event_day(v):
+    """The event's day in Malaysia, YYYY-MM-DD, from a plain date or any ISO instant."""
+    v = str(v or "").strip()
+    if len(v) > 10 and "T" in v:
+        try:
+            d = dt.datetime.fromisoformat(v.replace("Z", "+00:00"))
+            return (d.astimezone(MYT) if d.tzinfo else d).strftime("%Y-%m-%d")
+        except ValueError:
+            pass
+    return v[:10]
+
+
+GENERIC = set("halal training course programme program kursus latihan seminar online intake promo sale year end new tahun sesi session siri series "
+              "jan feb mar apr may mei jun jul aug ogos sep oct okt nov dec dis january february march april june july august september october november december "
+              "januari februari mac julai disember centre center pusat hrd corp claimable certificate sijil physical fizikal".split())
+
+
+def event_words(title):
+    """The words that say WHICH event it is: no promo words, months or years ("Year End Promo", "December 2026 Intake")."""
+    return {w for w in toks(title) if w not in GENERIC and not w.isdigit()}
+
+
+def same_event(a, b):
+    """Same day in Malaysia and the same thing: identical title words, or the telling words of one title all inside
+    the other's (at least two of them). A different day is always a different event (a course that runs twice), and
+    two courses of one provider on one day stay two (CHEP for executives, CHAP for auditors)."""
+    da, db = event_day(a.get("date_start")), event_day(b.get("date_start"))
+    if da != db:
+        return False
+    if toks(a.get("title")) == toks(b.get("title")):
+        return True
+    wa, wb = event_words(a.get("title")), event_words(b.get("title"))
+    small, big = (wa, wb) if len(wa) <= len(wb) else (wb, wa)
+    return bool(da) and len(small) >= 2 and small <= big
+
+
+def duplicate_events(events):
+    """Rows to hide among events already on file: of each group that is the same event, the row
+    with a link and a poster stays (the oldest on a tie). Never a hidden row, a draft, or one typed in Admin."""
+    live = [e for e in events if e.get("status") not in ("hidden", "draft") and e.get("title")]
+    live.sort(key=lambda e: (not e.get("link"), not (e.get("poster_url") or e.get("poster_file")), str(e.get("id"))))
+    kept, dups = [], []
+    for e in live:
+        if any(same_event(e, k) for k in kept) and not str(e.get("id", "")).startswith("EV-M"):
+            dups.append(e)
+        else:
+            kept.append(e)
+    return dups
+
+
 def existing_faq_digest(faq):
     # Short list so the model can merge duplicates instead of creating twins.
     return [{"id": f["id"], "category": f["category"], "question_en": f["question_en"][:160]} for f in faq if f.get("status") != "hidden"][:400]
@@ -369,7 +426,27 @@ def run(sources, max_batches, dry, minutes=20, attachments=None):
     ids = {"FAQ": Ids("FAQ", faq), "DOC": Ids("DOC", docs), "EV": Ids("EV", events), "GL": Ids("GL", gls), "VAC": Ids("VAC", vacs or [])}
     seen_files = {str(d.get("drive_file_id")) for d in docs if d.get("drive_file_id")}
     seen_hashes = {str(d.get("content_hash")) for d in docs if d.get("content_hash")}
-    seen_events = {(norm_title(e.get("title")), str(e.get("date_start", ""))[:10]) for e in events}
+    seen_events = list(events)   # hidden rows too: an event an admin hid, or a repeat hidden below, is not made again
+    if not dry:
+        try:
+            # Hidden once only: an event an admin shows again is not hidden a second time.
+            import pathlib, os as _os
+            mem = pathlib.Path(_os.environ.get("STATE_DIR", pathlib.Path(__file__).parent / ".state")) / "events_hidden.json"
+            try:
+                once = set(json.loads(mem.read_text("utf8")))
+            except (OSError, ValueError):
+                once = set()
+            dups = [e for e in duplicate_events(events) if str(e.get("id")) not in once]
+            if dups:
+                try:
+                    mem.parent.mkdir(parents=True, exist_ok=True)
+                    mem.write_text(json.dumps(sorted(once | {str(e.get("id")) for e in dups})), "utf8")
+                except OSError:
+                    pass
+                he_api.upsert("Events", [dict(e, status="hidden") for e in dups])   # hidden, not deleted (rule 6): Admin can show one again
+                print(f"{len(dups)} repeated events hidden: " + ", ".join(str(e.get('id')) for e in dups)[:200])
+        except Exception as ex:  # noqa: BLE001  tidying never stops the reading
+            print("event tidy skipped:", str(ex)[:120], file=sys.stderr)
     seen_guidelines = {norm_title(g.get("title")) for g in gls}
     seen_vacancies = {(norm_title(v.get("title")), norm_title(v.get("employer"))) for v in (vacs or [])}
     def certificate_docs(msgs, rows, ts, att_index, src_of):
@@ -509,6 +586,8 @@ def run(sources, max_batches, dry, minutes=20, attachments=None):
             for it in j["items"]:
                 if not it.get("relevant") or it.get("category") not in ("halal", "food", "cosmetic") or not it.get("question_en"):
                     continue
+                if not any(str(it.get(k) or "").strip() for k in ("answer_formal_en", "answer_formal_bm", "answer_layman_en", "answer_layman_bm")):
+                    continue  # a question with no answer text is not an FAQ entry (FAQ-0800 was published blank, 11 Nov 2026)
                 rid = it.get("id") if it.get("id") in by_id else (match_faq(it, list(by_id.values())) or ids["FAQ"]())
                 old = by_id.get(rid, {})
                 row = {
@@ -578,10 +657,9 @@ def run(sources, max_batches, dry, minutes=20, attachments=None):
             for e in j["events"]:
                 if event_past(e, msg_ts.get(str(e.get("source_msg_id")), "")):
                     continue  # over already, or announced in an old message: never a draft (Wan, 15 Oct 2026)
-                ek = (norm_title(e.get("title")), str(e.get("date_start", ""))[:10])
-                if e.get("title") and ek in seen_events:
-                    continue  # same event (title words + day) already on file
-                seen_events.add(ek)
+                if e.get("title") and any(same_event(e, k) for k in seen_events):
+                    continue  # same event (same day in Malaysia, same title words or link) already on file
+                seen_events.append(e)
                 if e.get("title"):
                     poster, poster_file = poster_for(e.get("source_msg_id"), rows, dry)
                     # The QR code on the poster is the registration link; it wins
@@ -675,7 +753,7 @@ def run(sources, max_batches, dry, minutes=20, attachments=None):
                 faq[:] = faq2
                 seen_files.update(str(d.get("drive_file_id")) for d in docs2 if d.get("drive_file_id"))
                 seen_hashes.update(str(d.get("content_hash")) for d in docs2 if d.get("content_hash"))
-                seen_events.update((norm_title(e2.get("title")), str(e2.get("date_start", ""))[:10]) for e2 in events2)
+                seen_events.extend(e2 for e2 in events2 if not any(e2.get("id") == k.get("id") for k in seen_events))
                 seen_guidelines.update(norm_title(g.get("title")) for g in gls2)
                 if vacs is not None:
                     seen_vacancies.update((norm_title(v.get("title")), norm_title(v.get("employer"))) for v in he_api.read("Vacancies"))

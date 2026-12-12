@@ -812,3 +812,13 @@
     1985 or MPPHM, so those points need the search; Facebook posts reach the Raw tab only when the Facebook collector (`collectors/facebook`, needs `FB_GROUP_URL` and a one-time
     login on a PC, not the 1 GB VM) has run. Tested: helpers and the accept checks offline (`pipeline/test_find_sources.py`), seed pages and PDFs read live from the build session,
     the whole run with a fake Sheet and a fake model; NOT tested: a real model reply, the search on GitHub's runners, the Facebook collector.
+63. **One event, one row; an FAQ entry with no answer is never published** (sweep of 12 Dec 2026, Wan: "run all deeply to find any bugs"). The live feed held 16 events
+    for 9 real ones (seven rows for one UNITI course) and FAQ-0800 published with four empty answers. Causes: the event key was (title words, first 10 characters of
+    `date_start`), but the Sheet returns a date as a UTC instant ("2026-12-13T16:00:00.000Z" is 14 Dec in Malaysia) while the model writes "2026-12-14", and each poster
+    words its title differently; `process_raw.py` wrote a question whose answers were all empty. Now `event_day` reads the day in Malaysia time, `same_event` = same day
+    and identical title words or the telling words of one title all inside the other's (promo words, months, years ignored; CHEP and CHAP on one day stay two),
+    `duplicate_events` hides repeats already on file at the start of each run (status `hidden`, not deleted, never an `EV-M` row, each id hidden once only:
+    `.state/events_hidden.json`, so an event an admin shows again stays), a question with no answer text is skipped, and `resolve_sahkan.py` moves a published,
+    unapproved entry with no answer text back to drafts. Tests: `pipeline/test_events_one_row.py`. Checked the same day and clean: all 11 public routes at 390 and
+    1366 px (no console error, no failed request, no sideways scroll, no marker), no `[SAHKAN]` and no expired news in the feed, WhatsApp `baileys-1` and Telegram
+    CONNECTED. `find_sources.py` has printed "0 open points" on every run since 22 Nov, so it has still never been exercised on a real point.
