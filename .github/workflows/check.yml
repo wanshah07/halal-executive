@@ -3,7 +3,7 @@ name: Check
 # Apps Script refuses to save a file with a syntax error.
 on:
   push:
-    paths: ['apps-script/**', 'pipeline/**', '.github/workflows/check.yml']
+    paths: ['apps-script/**', 'pipeline/**', 'src/lib/**', 'scripts/**', '.github/workflows/check.yml']
   pull_request:
   workflow_dispatch:
 permissions: { contents: read }
@@ -16,7 +16,13 @@ jobs:
         with: { node-version: 22 }
       - name: Code.gs parses
         run: node -e "require('vm').createScript(require('fs').readFileSync('apps-script/Code.gs','utf8'), {filename:'Code.gs'}); console.log('Code.gs ok')"
+      - name: Event days and AI check, the same rule in Code.gs and the page
+        run: node scripts/test-rules.mjs
       - uses: actions/setup-python@v5
         with: { python-version: '3.12' }
       - name: Pipeline compiles
         run: python -m py_compile pipeline/*.py && echo "pipeline ok"
+      - name: Pipeline tests
+        working-directory: pipeline
+        env: { HE_API_URL: 'http://x' }
+        run: pip install -q -r requirements.txt && python -m unittest discover -p "test_*.py"

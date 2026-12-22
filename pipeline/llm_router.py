@@ -45,7 +45,15 @@ STATE = pathlib.Path(os.environ.get("STATE_DIR", pathlib.Path(__file__).parent /
 
 
 class LLMError(RuntimeError):
-    pass
+    """`status` = the HTTP status a gateway refused with (0 when it was something else). `outage` = every
+    allowed provider refused for a reason of its own (no quota, rate limit, bad key), so the message that
+    was sent is not to blame."""
+    def __init__(self, msg, status=0, outage=False):
+        super().__init__(msg)
+        self.status, self.outage = status, outage
+
+
+REFUSED = (401, 402, 403, 429)   # the account, not the message
 
 
 _cfg = None
@@ -139,7 +147,7 @@ def resolve_model(name, fresh=False):
         return wants[0]
     r = requests.get(f"{p['base']}/models", headers={"Authorization": f"Bearer {os.environ.get(p['key'])}"}, timeout=p["timeout"])
     if r.status_code >= 300:
-        raise LLMError(f"{name} /models HTTP {r.status_code}")
+        raise LLMError(f"{name} /models HTTP {r.status_code}", status=r.status_code)
     ids = [m.get("id", "") for m in r.json().get("data", [])]
     chat = [i for i in ids if i and not NOT_CHAT.search(i)]
     pick = next((w for w in wants if w in ids), None)
@@ -227,7 +235,7 @@ def _call(name, messages, json_mode=False, max_tokens=2000, temperature=0.2, mod
                 r, model = r2, alt
                 break
     if r.status_code >= 300:
-        raise LLMError(f"{name} HTTP {r.status_code}: {r.text[:200]}")
+        raise LLMError(f"{name} HTTP {r.status_code}: {r.text[:200]}", status=r.status_code)
     j = r.json()
     text = (((j.get("choices") or [{}])[0].get("message") or {}).get("content")) or ""
     if not text.strip():
@@ -256,12 +264,12 @@ def complete(messages, json_mode=False, **kw):
     reply that cannot be read as JSON when JSON was asked for."""
     avail = available()
     if not avail:
-        raise LLMError("no provider keys set (MIRELD_API_KEY / AFIQ_API_KEY)")
+        raise LLMError("no provider keys set (MIRELD_API_KEY / AFIQ_API_KEY)", outage=True)
     first = pick_first(avail)
     cfg = admin_cfg()
     pinned_only = bool(cfg.get("strict")) and cfg.get("mode") == first  # Admin: no handover
     order = [first] + ([] if pinned_only else [p for p in avail if p != first])
-    errors = []
+    errors, refused = [], 0
     for name in order:
         t0 = time.time()
         try:
@@ -281,10 +289,41 @@ def complete(messages, json_mode=False, **kw):
             return out
         except (LLMError, requests.RequestException, ValueError) as e:
             record_speed(name, time.time() - t0, False)
+            refused += getattr(e, "status", 0) in REFUSED
             errors.append(f"{name}: {e}")
             print(f"[router] {name} failed: {str(e)[:200]}")
             time.sleep(1)
-    raise LLMError("all providers failed: " + " | ".join(errors))
+    raise LLMError("all providers failed: " + " | ".join(errors), outage=refused == len(order))
+
+
+def alive():
+    """Can any allowed AI answer a tiny question right now? A gateway that lists its models can still refuse
+    every question (MIRELD had no quota from 7 Dec 2026 while its /models said 200)."""
+    cfg, avail = admin_cfg(), available()
+    if cfg.get("strict") and cfg.get("mode") in avail:
+        avail = [cfg["mode"]]
+    for name in avail:
+        try:
+            _call(name, [{"role": "user", "content": "Reply with the word OK."}], max_tokens=16, fast=True)
+            return True
+        except LLMError as e:
+            if "empty completion" in str(e):   # it answered; a thinking model spent the 16 tokens first
+                return True
+        except (requests.RequestException, ValueError):
+            pass
+    return False
+
+
+BUSY_WAIT = 20
+
+
+def diagnose(err):
+    """Why a call failed: "message" (an AI answers, so this text is the trouble), "busy" (refused, and answering
+    again after a short wait) or "outage" (no AI answers). Only "message" may cost a message one of its tries."""
+    if getattr(err, "outage", False):
+        time.sleep(BUSY_WAIT)
+        return "busy" if alive() else "outage"
+    return "message" if alive() else "outage"
 
 
 def complete_json(messages, **kw):

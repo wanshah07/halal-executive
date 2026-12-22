@@ -44,17 +44,30 @@ export const uploadedAt = (r) => (r && (r.created_at || r.received_at || r.added
 export const publishedAt = (r) => (r && (r.published_at || r.indexed_at || (LIVE.includes(r.status) ? r.updated_at || uploadedAt(r) : ''))) || ''
 
 // ---- When an event or a vacancy is over (mirrors Code.gs, Malaysia time) ----
-// Events go the moment their START day is over (Wan, 25 Oct 2026); vacancies 5
+// Events go the moment their LAST day is over (Wan, 22 Dec 2026; a one-day event right after its day); vacancies 5
 // working days (Mon-Fri) after they appeared, or a day after the closing date when
 // that comes first. Code.gs deletes them for good on its 30-minute timer; these
 // keep a copy the page saved earlier from showing them in the meantime.
 const mytParts = (ms) => { const p = new Intl.DateTimeFormat('en-GB', { timeZone: MYT, year: 'numeric', month: '2-digit', day: '2-digit', weekday: 'short' }).formatToParts(new Date(ms)).reduce((a, x) => { a[x.type] = x.value; return a }, {}); return { ymd: `${p.year}-${p.month}-${p.day}`, dow: { Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6, Sun: 7 }[p.weekday] } }
 const dayFirst = (v) => { const m = String(v || '').match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})/); return m ? `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}` : '' }
+const dayMyt = (v) => (!v ? '' : dayFirst(v) || (isNaN(Date.parse(v)) ? '' : mytParts(Date.parse(v)).ymd))
+const CALENDAR = /\b(calendar|schedule|kalendar|jadual|takwim)\b/i
+const MONTH = /\b(jan(uary|uari)?|feb(ruary|ruari)?|mar(ch)?|mac|apr(il)?|may|mei|june?|jun|july?|julai|aug(ust)?|ogos|sept?(ember)?|oct(ober)?|okt(ober)?|nov(ember)?|dec(ember)?|dis(ember)?)\b/i
+export const eventLastDay = (e) => {
+  const s = dayMyt(e && e.date_start), x = dayMyt(e && e.date_end)
+  if (s && x && x > s && (Date.parse(x) - Date.parse(s)) / 864e5 <= 400) return x
+  const title = `${(e && e.title) || ''} ${(e && e.title_bm) || ''}`
+  if (s && CALENDAR.test(title) && !MONTH.test(title) && new RegExp(`\\b${s.slice(0, 4)}\\b`).test(title)) return `${s.slice(0, 4)}-12-31`
+  return s
+}
 export const eventPast = (e, now = Date.now()) => {
-  const v = e && e.date_start
-  if (!v) return false
-  const ymd = dayFirst(v) || (isNaN(Date.parse(v)) ? '' : mytParts(Date.parse(v)).ymd)
-  return !!ymd && now >= Date.parse(`${ymd}T00:00:00+08:00`) + 864e5
+  const last = eventLastDay(e)
+  return !!last && now >= Date.parse(`${last}T00:00:00+08:00`) + 864e5
+}
+// "14 Dec 2026" for one day, "14 Dec 2026 – 16 Dec 2026" when it runs over several.
+export const fmtEventDates = (e, lang = 'en') => {
+  const last = eventLastDay(e), start = dayMyt(e.date_start)
+  return last && start && last > start ? `${fmtDate(`${start}T00:00:00+08:00`, lang)} – ${fmtDate(`${last}T00:00:00+08:00`, lang)}` : fmtDateTime(e.date_start, lang)
 }
 export const vacancyExpiry = (v) => {
   let t = Date.parse(v.published_at || v.created_at || v.updated_at || '')

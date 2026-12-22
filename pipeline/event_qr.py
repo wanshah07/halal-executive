@@ -16,6 +16,7 @@ import re
 import sys
 
 import he_api
+import process_raw
 import qr_links
 
 
@@ -25,12 +26,8 @@ def drive_id(url):
 
 
 def finished(e, today):
-    for k in ("date_end", "date_start"):
-        try:
-            return dt.date.fromisoformat(str(e.get(k) or "")[:10]) < today
-        except ValueError:
-            continue
-    return False
+    last = process_raw._day(process_raw.event_last_day(e))
+    return bool(last and last < today)
 
 
 def main(dry):

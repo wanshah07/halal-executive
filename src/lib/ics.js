@@ -1,6 +1,8 @@
 // "Add to calendar" for one event: a small .ics file made in the browser (Wan, 12 Dec 2026).
 // An event whose start is midnight in Malaysia is an all-day entry; any other start is a timed one that
-// lasts until date_end, or two hours when no end is given.
+// lasts until date_end, or two hours when no end is given. An event over several days is an all-day entry too.
+import { eventLastDay } from './util.js'
+
 const MYT_MS = 8 * 3600 * 1000
 const pad = (n) => String(n).padStart(2, '0')
 const esc = (s) => String(s || '').replace(/\\/g, '\\\\').replace(/\r?\n/g, '\\n').replace(/([,;])/g, '\\$1')
@@ -12,8 +14,9 @@ const fold = (l) => l.match(/.{1,60}/gu).join('\r\n ')
 export function icsText(e) {
   const start = Date.parse(e.date_start)
   if (!start) return ''
-  const end = Date.parse(e.date_end)
-  const m = new Date(start + MYT_MS), allDay = m.getUTCHours() === 0 && m.getUTCMinutes() === 0
+  // The same last day the page shows: a year calendar with no end printed runs to 31 December.
+  const last = eventLastDay(e), end = Date.parse(e.date_end) || (last ? Date.parse(`${last}T00:00:00+08:00`) : NaN)
+  const m = new Date(start + MYT_MS), allDay = (m.getUTCHours() === 0 && m.getUTCMinutes() === 0) || end - start > 24 * 3600 * 1000
   const when = allDay
     ? [`DTSTART;VALUE=DATE:${day(start)}`, `DTEND;VALUE=DATE:${day((end > start ? end : start) + 24 * 3600 * 1000)}`]
     : [`DTSTART:${utc(start)}`, `DTEND:${utc(end > start ? end : start + 2 * 3600 * 1000)}`]

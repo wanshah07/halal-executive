@@ -58,7 +58,7 @@
    Delete button, which asks first (`adminDelete` in Code.gs). Finished
    events (a day after they end) and their uploaded posters are removed by
    `purgePastEvents` on the 30-minute timer (Wan, 14 Oct 2026; since 25 Oct 2026 an
-   event goes the moment its START day is over, Malaysia time: `eventPast` in
+   event goes the moment its last day is over (rule 65), Malaysia time: `eventPast` in
    Code.gs, `eventPast` in util.js for a page saved earlier), and so are AI
    draft events taken from a message more than 120 days old (Wan, 15 Oct 2026).
    "Removed" means deleted for good (Wan, 20 Oct 2026: "permanently deleted"):
@@ -839,3 +839,17 @@
     events unit tests, the watcher against the live feed (healthy). NOT tested: the real e-mail, the real Drive copy, the triggers, and the issue being opened on GitHub.
     Brave Search API (item 1) is NOT free any more: a card is required and each account gets about $5 of credit a month, roughly 1,000 searches, which this job would
     stay inside; Wan's condition was "if free", so no key was added.
+65. **An AI outage loses nothing, a robot that cannot answer is not green, and an event stays until its LAST day** (22 Dec 2026, Wan: "Build items 1 to 4"). Found
+    that day: MIRELD answered "Token quota exhausted" to every question (last work 7 Dec) while its `/models` said 200, AFIQ answered 429, and 94 messages had been given up.
+    (1) **Tries:** `llm_router.diagnose` tells "outage" (no AI answers a tiny question), "busy" (refused, answers again after 20 s; same messages again, 3 times a run) and
+    "message" (an AI answers, just not this text). Only "message" counts one of the 3 tries. In an outage `process_raw.py` stops at once, the phase is red, and the rows stay
+    `new` with their notes untouched. A failing batch may now be halved 8 times (4 never reached the single bad message of 25). Error rows noted "model unavailable" are the
+    ones lost to outages before this rule: each run queues them again from zero. Never write that phrase in `notes` for anything else.
+    (2) **Really answers:** `talkCheck` in Code.gs asks one 16-token question (`talk_<NAME>`: hourly while it answers, KIOS every 6 h, every 10 min while it does not),
+    run by `tickWatch`. The status carries `answers`, `problem`, `answers_since`; the robot is Offline when `answers` is false (Admin says why, the public page only
+    "Offline"); the old "Answer rate" is labelled "Gateway reachable", which is all it ever measured. Mail once on the 2nd failed check for no quota or a refused key, on the
+    3rd for a busy or faulty gateway, and once when fixed; the daily report has a line per AI.
+    (3) **Events:** `eventLastDay` = `date_end` when after the start and within 400 days; 31 December for a whole-year calendar or schedule with no end (year in the title,
+    no month name); else the start day. This replaces "whatever its end date says" of 25 Oct 2026; a one-day event still goes right after its day. The same rule lives in Code.gs,
+    `src/lib/util.js` and `process_raw.py` (`event_last_day`): change all three and `pipeline/event_day_cases.json`, which tests all three. Cards show "14 Dec 2026 – 16 Dec 2026".
+    The group prompt now asks for `date_end`; it never did before. CI (`check.yml`) runs `scripts/test-rules.mjs` and all pipeline tests.

@@ -213,6 +213,7 @@ class FilesLaneTest(unittest.TestCase):
              patch.object(he_api, "progress"), patch.object(he_api, "run_log"), patch.object(he_api, "raw_list", side_effect=raw_list), \
              patch.object(he_api, "drive_get", return_value={"text": "a long text"}), patch.object(he_api, "upsert"), \
              patch.object(he_api, "raw_update", side_effect=raw_update), patch.object(process_raw.llm_router, "complete_json", side_effect=complete), \
+             patch.object(process_raw.llm_router, "alive", return_value=True), \
              patch.object(process_raw, "picture_text", return_value=""):
             rc = process_raw.run(["whatsapp"], 30, False, 5, True)
         self.assertEqual(done, {"w-0", "w-1", "w-2", "w-3"}, sizes)

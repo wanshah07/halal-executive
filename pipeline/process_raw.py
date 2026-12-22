@@ -121,7 +121,7 @@ def read_vacancy(m, rows):
         return jobs
     return jobs
 
-EVENT_READ = """You read a poster or announcement for an event in Malaysia (seminar, course, training, talk, expo) for halal executives. Return JSON {"is_event":true|false,"title":"","title_bm":"","date_start":"YYYY-MM-DDTHH:MM","date_end":"","venue":"","link":"","description":""}. Dates in Malaysia time as printed; if the year is not printed use the next date on or after TODAY. Time 09:00 if none is printed. title in English, title_bm in Bahasa Malaysia (Malaysian, never Indonesian). description: 2-4 short sentences (organiser, audience, fee and contact as printed). Never invent a date, fee or link."""
+EVENT_READ = """You read a poster or announcement for an event in Malaysia (seminar, course, training, talk, expo) for halal executives. Return JSON {"is_event":true|false,"title":"","title_bm":"","date_start":"YYYY-MM-DDTHH:MM","date_end":"YYYY-MM-DD or empty","venue":"","link":"","description":""}. Dates in Malaysia time as printed; if the year is not printed use the next date on or after TODAY. Time 09:00 if none is printed. date_end: the last day when it runs over more than one day; for a training calendar or schedule of a whole year, 31 December of that year; else empty. title in English, title_bm in Bahasa Malaysia (Malaysian, never Indonesian). description: 2-4 short sentences (organiser, audience, fee and contact as printed). Never invent a date, fee or link."""
 
 
 def read_event(m):
@@ -199,8 +199,8 @@ def event_past(e, msg_ts):
     """An event that has ended, or one taken from a message more than 120 days
     old (the chat-export backlog: the model fills a missing year with the
     current one, so an old seminar would look upcoming)."""
-    today = dt.date.today()
-    end = _day(e.get("date_end")) or _day(e.get("date_start"))
+    today = dt.datetime.now(MYT).date()
+    end = _day(event_last_day(e))
     if end and end < today:
         return True
     sent = _day(msg_ts)
@@ -352,6 +352,24 @@ def event_words(title):
     return {w for w in toks(title) if w not in GENERIC and not w.isdigit()}
 
 
+CALENDAR = re.compile(r"\b(calendar|schedule|kalendar|jadual|takwim)\b", re.I)
+MONTH = re.compile(r"\b(jan(uary|uari)?|feb(ruary|ruari)?|mar(ch)?|mac|apr(il)?|may|mei|june?|jun|july?|julai|aug(ust)?|ogos|sept?(ember)?|oct(ober)?|okt(ober)?|nov(ember)?|dec(ember)?|dis(ember)?)\b", re.I)
+
+
+def event_last_day(e):
+    """The last day an event is on, YYYY-MM-DD in Malaysia (mirrors eventLastDay in Code.gs and util.js):
+    date_end when it is after the start and within 400 days of it; 31 December for a whole-year calendar with no
+    end printed ("HDC Halal Training Calendar 2027"); else the start day."""
+    s, end = event_day(e.get("date_start")), event_day(e.get("date_end"))
+    a, b = _day(s), _day(end)
+    if a and b and a < b and (b - a).days <= 400:
+        return end
+    title = f"{e.get('title') or ''} {e.get('title_bm') or ''}"
+    if a and CALENDAR.search(title) and not MONTH.search(title) and re.search(rf"\b{a.year}\b", title):
+        return f"{a.year}-12-31"
+    return s or end
+
+
 def same_event(a, b):
     """Same day in Malaysia and the same thing: identical title words, or the telling words of one title all inside
     the other's (at least two of them). A different day is always a different event (a course that runs twice), and
@@ -392,13 +410,20 @@ def run(sources, max_batches, dry, minutes=20, attachments=None):
     a row is only marked once its batch is filed."""
     start = time.time()
     job = "process_raw:" + ",".join(sources)
-    # Rows a failed batch left as error get their remaining tries (up to 3 in all).
+    # Rows a failed batch left as error get their remaining tries (up to 3 in all). A row marked "model unavailable"
+    # never had a fair try: until 22 Dec 2026 an AI outage used up the tries of every message that arrived in it
+    # (94 rows), so those start again from zero. An outage no longer costs a try (llm_router.diagnose).
     if not dry:
         try:
             for s in sources:
-                bad = [r for r in he_api.raw_list(status="error", source=s, limit=200) if "try 3" not in str(r.get("notes") or "")]
+                rows_ = he_api.raw_list(status="error", source=s, limit=500)
+                lost = [r["id"] for r in rows_ if "model unavailable" in str(r.get("notes") or "")]
+                bad = [r["id"] for r in rows_ if r["id"] not in lost and "try 3" not in str(r.get("notes") or "")]
+                if lost:
+                    he_api.raw_update(lost, status="new", notes="")
+                    print(f"{len(lost)} {s} rows lost to an AI outage queued again with fresh tries")
                 if bad:
-                    he_api.raw_update([r["id"] for r in bad], status="new")
+                    he_api.raw_update(bad, status="new")
                     print(f"{len(bad)} {s} rows from failed batches queued again")
         except he_api.ApiError as e:
             print("error rows not requeued:", e, file=sys.stderr)
@@ -519,7 +544,7 @@ def run(sources, max_batches, dry, minutes=20, attachments=None):
     # holds the rest back.
     files_lane = attachments is True
     cap, budget = (10 if files_lane else BATCH), (16000 if files_lane else CHAR_BUDGET)
-    skip_ids, fails, last_err = set(), 0, ""
+    skip_ids, fails, last_err, busy = set(), 0, "", 0
     note(f"started: {left0} messages waiting")
 
     while batches < max_batches:
@@ -550,15 +575,26 @@ def run(sources, max_batches, dry, minutes=20, attachments=None):
         try:
             out = llm_router.complete_json([{"role": "system", "content": SYSTEM}, {"role": "user", "content": user}], max_tokens=3500 if files_lane else 6000, fast=files_lane)
         except llm_router.LLMError as e:
-            last_err = str(e); fails += 1
+            last_err = str(e)
             print("LLM failed on both providers:", last_err, file=sys.stderr)
+            why = llm_router.diagnose(e)
+            if why == "busy" and busy < 3:   # refused for a moment: the same messages again, nothing counted
+                busy += 1
+                print(f"the AIs were busy and answer again; same messages once more ({busy} of 3)")
+                continue
             try:
                 certificates_without_model(msgs, rows)
             except Exception as ce:  # filing them is best effort here; the organiser sweep covers the rest
                 print("certificates not filed without the model:", ce, file=sys.stderr)
-            if fails >= 4:
+            if why != "message":
+                # No AI answers. The messages stay `new`, exactly as they were, however long it lasts.
+                err = "AI unavailable, messages wait and lose no try: " + last_err
+                print("no AI answers; the messages wait for the next run", file=sys.stderr)
+                break
+            fails += 1
+            if fails >= 8:   # 25 messages need five halvings to reach the one that fails; four never got there
                 err = last_err
-                print("four calls in a row failed; leaving the rest for the next run", file=sys.stderr)
+                print("eight calls in a row failed; leaving the rest for the next run", file=sys.stderr)
                 break
             if len(rows) > 1:
                 cap = max(1, len(rows) // 2)  # try again with half as many messages
@@ -568,11 +604,11 @@ def run(sources, max_batches, dry, minutes=20, attachments=None):
             if not dry:
                 tries = int((re.search(r"try (\d)", str(r0.get("notes") or "")) or [0, 0])[1]) + 1
                 try:
-                    he_api.raw_update([r0["id"]], status="new" if tries < 3 else "error", processed_at=now(), notes=f"try {tries}: model unavailable"[:200])
+                    he_api.raw_update([r0["id"]], status="new" if tries < 3 else "error", processed_at=now(), notes=f"try {tries}: the AIs answer, but not on this message")
                 except he_api.ApiError as ue:
                     print("try not counted:", ue, file=sys.stderr)
             continue
-        fails = 0
+        fails = busy = 0
         provider, model = out["provider"], out["model"]
         j = shape(out["json"])
         if out.get("fallback_from"):

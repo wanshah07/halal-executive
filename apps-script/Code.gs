@@ -66,7 +66,7 @@ var VACANCY_FIELDS = ['title', 'title_bm', 'employer', 'location', 'state', 'job
 // the notice or the admin list.
 var WRITABLE = ['FAQ', 'Guidelines', 'Documents', 'Certificates', 'Events', 'News', 'References', 'RefChunks', 'FHCB', 'Directory', 'Vacancies'];
 
-var AI_STATUS_KEY = 'ai_status_v3'; // bump when the status shape changes, so a new deploy never serves the old one
+var AI_STATUS_KEY = 'ai_status_v4'; // bump when the status shape changes, so a new deploy never serves the old one
 var PROVIDERS = {
   MIRELD: { base: 'https://api.mireld.my/v1', keyProp: 'MIRELD_API_KEY', modelProp: 'MIRELD_MODEL' },
   AFIQ:   { base: 'https://rootsys.cloud/v1',  keyProp: 'AFIQ_API_KEY',   modelProp: 'AFIQ_MODEL' },
@@ -588,22 +588,32 @@ function eventOver(e, now) {
   var t = v instanceof Date ? v.getTime() : m ? new Date(+m[3], +m[2] - 1, +m[1]).getTime() : Date.parse(v);
   return !isNaN(t) && t + 24 * 3600 * 1000 < now;
 }
-// An event is gone the moment its START day is over, Malaysia time (Wan, 25 Oct
-// 2026: "remove permanently and immediately after starts day"), whatever its end
-// date says. publicData hides it at once; purgePastEvents (30-minute timer)
-// deletes the row and its uploaded poster for good.
+// The day (yyyy-MM-dd, Malaysia time) of a Sheet date: DD/MM/YYYY day-first, a Date, or any ISO text. '' when unreadable.
+function dayMyt(v) {
+  if (!v) return '';
+  var m = String(v).match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})/);
+  if (m) return m[3] + '-' + ('0' + m[2]).slice(-2) + '-' + ('0' + m[1]).slice(-2);
+  var t = v instanceof Date ? v.getTime() : Date.parse(v);
+  return isNaN(t) ? '' : Utilities.formatDate(new Date(t), 'Asia/Kuala_Lumpur', 'yyyy-MM-dd');
+}
+// The last day an event is on (Wan, 22 Dec 2026): date_end when it is after the start and within 400 days of it;
+// 31 December for a whole-year calendar with no end printed ("HDC Halal Training Calendar 2027"); else the start
+// day. Mirrored in src/lib/util.js and pipeline/process_raw.py (event_last_day): keep the three the same.
+function eventLastDay(e) {
+  var s = dayMyt(e.date_start), x = dayMyt(e.date_end);
+  if (s && x && x > s && (Date.parse(x) - Date.parse(s)) / 864e5 <= 400) return x;
+  var title = String(e.title || '') + ' ' + String(e.title_bm || '');
+  if (s && /\b(calendar|schedule|kalendar|jadual|takwim)\b/i.test(title) && title.match(new RegExp('\\b' + s.slice(0, 4) + '\\b')) &&
+      !/\b(jan(uary|uari)?|feb(ruary|ruari)?|mar(ch)?|mac|apr(il)?|may|mei|june?|jun|july?|julai|aug(ust)?|ogos|sept?(ember)?|oct(ober)?|okt(ober)?|nov(ember)?|dec(ember)?|dis(ember)?)\b/i.test(title)) return s.slice(0, 4) + '-12-31';
+  return s;
+}
+// An event is gone the moment its LAST day is over, Malaysia time. A one-day event still goes right after its day
+// (Wan, 25 Oct 2026); until 22 Dec 2026 the end date was ignored, so a three-day course vanished on day two and a
+// 2027 training calendar would have been deleted on 2 January. publicData hides it at once; purgePastEvents
+// (30-minute timer) deletes the row and its uploaded poster for good.
 function eventPast(e, now) {
-  var v = e.date_start;
-  if (!v) return eventOver(e, now);
-  var m = String(v).match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})/), end;
-  if (m) end = new Date(+m[3], +m[2] - 1, +m[1] + 1).getTime();
-  else {
-    var t = v instanceof Date ? v.getTime() : Date.parse(v);
-    if (isNaN(t)) return eventOver(e, now);
-    var s = Utilities.formatDate(new Date(t), 'Asia/Kuala_Lumpur', 'yyyy-MM-dd').split('-');
-    end = new Date(+s[0], +s[1] - 1, +s[2] + 1).getTime();
-  }
-  return now >= end;
+  var last = eventLastDay(e);
+  return last ? now >= Date.parse(last + 'T00:00:00+08:00') + 864e5 : eventOver(e, now);
 }
 function purgePastEvents() {
   var now = Date.now(), evs = readTab('Events'), gone = evs.filter(function (e) { return eventPast(e, now); });
@@ -741,7 +751,7 @@ var WATCH_MIN = 15;
 function watchState() { try { return JSON.parse(props().getProperty('watch') || '{}'); } catch (e) { return {}; } }
 function tickWatch() {
   // Keep the response-rate history of each AI going without anyone on the page.
-  try { CacheService.getScriptCache().remove(AI_STATUS_KEY); aiStatus(); } catch (e) { /* the check itself must never stop the watch */ }
+  try { CacheService.getScriptCache().remove(AI_STATUS_KEY); talkAll(); aiStatus(); } catch (e) { /* the check itself must never stop the watch */ }
   var P = props(), w = watchState(), now = Date.now(), hb = collectorStatus().whatsapp, problems = {};
   if (!hb) problems.whatsapp = 'The WhatsApp collector has never sent a heartbeat.';
   else {
@@ -760,17 +770,19 @@ function tickWatch() {
     if (tage > WATCH_MIN) problems.telegram = 'No Telegram heartbeat for ' + tage + ' minutes. The collector is down. Check on the server: pm2 logs he-telegram.';
     else if (tg.state && tg.state !== 'CONNECTED') problems.telegram = 'Telegram reports state ' + tg.state + ' (not CONNECTED). Check the bot token and that the bot is still in the group: pm2 logs he-telegram.';
   }
+  // An AI that lists its models but refuses every question (no quota, bad key) is a problem the ping cannot see.
+  Object.assign(problems, talkProblems());
   var gh = {}; try { gh = githubRuns(); } catch (e) { gh = {}; }
   var done = (gh.runs || []).filter(function (r) { return r.status === 'completed'; }).slice(0, 3);
   if (done.length === 3 && done.every(function (r) { return r.conclusion === 'failure'; })) problems.pipeline = 'The last 3 Pipeline runs failed (#' + done.map(function (r) { return r.n; }).join(', #') + '). ' + done[0].url;
   // A WhatsApp problem mail carries the collector's last log lines, so the cause is in the mail.
   if (problems.whatsapp && hb && hb.log) problems.whatsapp += '\n\nLast lines of the collector log (UTC):\n' + String(hb.log).split('\n').slice(-12).join('\n');
   var mail = [];
-  ['whatsapp', 'telegram', 'pipeline'].forEach(function (k) {
+  ['whatsapp', 'telegram', 'AFIQ', 'MIRELD', 'KIOS', 'pipeline'].forEach(function (k) {
     var was = w[k] || null;
     if (problems[k] && !was) { w[k] = { since: new Date(now).toISOString(), msg: problems[k] }; mail.push('PROBLEM: ' + problems[k]); }
     else if (problems[k]) { w[k].msg = problems[k]; }
-    else if (was) { mail.push('FIXED: ' + k + ' is working again (problem started ' + was.since + ').'); delete w[k]; }
+    else if (was) { mail.push('FIXED: ' + (AI_NAME[k] || k) + ' is working again (problem started ' + was.since + ').'); delete w[k]; }
   });
   w.checked = new Date(now).toISOString();
   P.setProperty('watch', JSON.stringify(w));
@@ -2416,6 +2428,11 @@ function dailyDigest() {
     lines.push((bad ? '!! ' : 'ok ') + k + ': ' + (stale ? 'no check-in since ' + age(h.ts) : (h.state || 'checked in') + ', ' + age(h.ts)) + (h.last_msg ? '; last group message ' + age(h.last_msg) : ''));
     if (bad) warn.push(k + ' is not connected');
   });
+  Object.keys(AI_NAME).forEach(function (n) {
+    var s = talkState(n); if (!s) return;
+    lines.push((s.ok ? 'ok ' : '!! ') + AI_NAME[n] + ': ' + (s.ok ? 'answers' : 'does not answer (' + (s.why === 'quota' ? 'no quota left' : s.code) + ')') + ', since ' + age(s.since));
+    if (!s.ok) warn.push(AI_NAME[n] + (s.why === 'quota' ? ' has no quota left' : ' does not answer'));
+  });
   var runs = readTab('Runs').filter(function (r) { return now - Date.parse(r.ts) < day; });
   var failed = runs.filter(function (r) { return String(r.ok) !== 'true' && r.ok !== true; });
   lines.push('', 'Pipeline, last 24 h: ' + runs.length + ' phases, ' + failed.length + ' failed' + (failed.length ? ' (' + failed.slice(-3).map(function (r) { return r.job + ': ' + String(r.error).slice(0, 80); }).join(' | ') + ')' : ''));
@@ -2478,6 +2495,54 @@ function pingStats(h) {
   return { pings: h.length, ok_rate: h.length ? Math.round(100 * good.length / h.length) : null, avg_ms: good.length ? Math.round(good.reduce(function (s, x) { return s + x.ms; }, 0) / good.length) : null,
            best_ms: good.length ? Math.min.apply(null, good.map(function (x) { return x.ms; })) : null, since: h.length ? new Date(h[0].t).toISOString() : '' };
 }
+
+// ---- Does it really answer? (Wan, 22 Dec 2026) ----
+// The ping above only asks a gateway for its list of models. MIRELD had no quota from 7 December and refused every
+// question, yet its robot stayed green at 100%. talkCheck asks one tiny question and keeps the verdict in the
+// Script Property talk_<NAME>: { ok, why, code, at, since, fails }. Once an hour while it answers (6 hours for
+// Wanshah 3, whose work is pictures), every 10 minutes while it does not, so a recovery is seen quickly.
+var AI_NAME = { AFIQ: 'Wanshah 1 (AFIQ)', MIRELD: 'Wanshah 2 (MIRELD)', KIOS: 'Wanshah 3 (KIOS)' };
+function talkState(n) { try { return JSON.parse(props().getProperty('talk_' + n) || 'null'); } catch (e) { return null; } }
+function talkAsk(n) {
+  var ask = [{ role: 'user', content: 'Reply with the word OK.' }], tries = [], r = null, code = 0, body = '';
+  if (n === 'KIOS') tries = [kiosModel('vision', false)];
+  else [true, false].forEach(function (fast) { var m = resolveModel(n, false, fast); if (tries.indexOf(m) < 0) tries.push(m); });
+  for (var i = 0; i < tries.length; i++) {
+    r = n === 'KIOS' ? kiosFetch('/chat/completions', { method: 'post', contentType: 'application/json', payload: JSON.stringify({ model: tries[i], messages: ask, max_tokens: 16 }) })
+      : postChat(PROVIDERS[n], props().getProperty(PROVIDERS[n].keyProp), tries[i], ask, { max_tokens: 16 });
+    code = r.getResponseCode(); body = r.getContentText().slice(0, 300);
+    if (code < 300) return { ok: true, why: '', code: String(code) };
+  }
+  var why = /insufficient_quota|quota|billing|balance|credit/i.test(body) || code === 402 ? 'quota' : code === 401 || code === 403 ? 'auth' : code === 429 ? 'busy' : code >= 500 ? 'server' : 'other';
+  return { ok: false, why: why, code: 'HTTP ' + code };
+}
+function talkCheck(n, force) {
+  var was = talkState(n), age = was ? Date.now() - Date.parse(was.at) : Infinity;
+  if (!force && was && age < (was.ok ? (n === 'KIOS' ? 6 : 1) * 3600e3 - 60e3 : 9 * 60e3)) return was;
+  var got; try { got = talkAsk(n); } catch (e) { var f = llmFail(e); got = { ok: false, why: f.why === 'nomodel' ? 'nomodel' : 'server', code: f.code }; }
+  var now = new Date().toISOString();
+  got.at = now; got.since = was && was.ok === got.ok ? was.since : now; got.fails = got.ok ? 0 : ((was && !was.ok && was.fails) || 0) + 1;
+  props().setProperty('talk_' + n, JSON.stringify(got));
+  return got;
+}
+function talkAll() {
+  Object.keys(PROVIDERS).forEach(function (n) { if (props().getProperty(PROVIDERS[n].keyProp)) { try { talkCheck(n); } catch (e) { console.error('talk ' + n + ': ' + e); } } });
+  if (kiosKey()) { try { talkCheck('KIOS'); } catch (e) { console.error('talk KIOS: ' + e); } }
+}
+function talkFields(n) { var s = talkState(n); return s ? { answers: s.ok, problem: s.why || '', problem_code: s.ok ? '' : s.code, answers_since: s.since, answers_at: s.at } : { answers: null }; }
+// Mailed once when it starts and once when it ends (tickWatch). No quota or a refused key is reported on the second
+// check in a row (10 minutes); a busy or faulty gateway on the third in a row, because it often comes back alone.
+function talkProblems() {
+  var out = {}, text = ['AFIQ', 'MIRELD'], dead = text.filter(function (n) { var s = talkState(n); return !props().getProperty(PROVIDERS[n].keyProp) || (s && !s.ok); });
+  ['AFIQ', 'MIRELD', 'KIOS'].forEach(function (n) {
+    var s = talkState(n); if (!s || s.ok || !(n === 'KIOS' ? kiosKey() : props().getProperty(PROVIDERS[n].keyProp))) return;
+    if (s.fails < (s.why === 'quota' || s.why === 'auth' ? 2 : 3)) return;
+    var why = { quota: 'has no quota left on its gateway. Top it up there.', auth: 'refuses the API key. Check the key in Script Properties.', busy: 'answers "too many requests" to every question.', server: 'does not answer: its gateway has a fault.', nomodel: 'offers no model for this job.' }[s.why] || 'refuses every question.';
+    out[n] = AI_NAME[n] + ' ' + why + ' (' + s.code + ', since ' + s.since.slice(0, 16).replace('T', ' ') + ' UTC). ' + (n === 'KIOS' ? 'Pictures are read by another AI or by OCR meanwhile.'
+      : dead.length === 2 ? 'NEITHER text AI answers now: new messages wait unread, news stops and the Assistant cannot reply. Nothing is lost; everything is read when one of them answers.' : 'The other text AI does all the work meanwhile.');
+  });
+  return out;
+}
 function baseHost(url) { return String(url).replace(/^https?:\/\//, ''); }
 
 function aiStatus() {
@@ -2494,6 +2559,7 @@ function aiStatus() {
         s.ms = Date.now() - t; s.reachable = r.getResponseCode() < 300; s.code = String(r.getResponseCode());
       } catch (e) { s.ms = Date.now() - t; s.code = llmFail(e).code; }
       Object.assign(s, pingStats(pingNote(n, s.ms, s.reachable)));
+      Object.assign(s, talkFields(n));
       s.sees = sightVerdict(n);
       try { s.model = resolveModel(n, false, false); s.fast_model = resolveModel(n, false, true); } catch (e) { /* unreachable */ }
     }
@@ -2507,7 +2573,7 @@ function aiStatus() {
   if (k.key) {
     var kt = Date.now();
     try { var kr = kiosFetch('/models'); k.ms = Date.now() - kt; k.reachable = kr.getResponseCode() < 300; k.code = String(kr.getResponseCode()); } catch (e) { k.ms = Date.now() - kt; k.code = llmFail(e).code; }
-    Object.assign(k, pingStats(pingNote('KIOS', k.ms, k.reachable)));
+    Object.assign(k, pingStats(pingNote('KIOS', k.ms, k.reachable)), talkFields('KIOS'));
     if (k.reachable) { try { k.model = kiosModel('vision', false); } catch (e) { /* none listed */ } try { k.fast_model = kiosModel('image', false); } catch (e) { /* none listed */ } }
   }
   var kok = cache.get('ok_KIOS'); if (kok) { try { var kj = JSON.parse(kok); k.last_ok = kj.ts; k.last_model = kj.model || ''; } catch (e) { /* ignore */ } }
@@ -2568,7 +2634,7 @@ function posterFromDrive(fileId) {
 // (OCR for pictures and scanned PDFs) and the AI fills the event fields, the
 // same way an uploaded halal certificate is read. The admin checks and saves;
 // nothing is published by this call (Wan, 15 Oct 2026).
-var EVENT_READ = 'You read a poster or announcement for an event in Malaysia (seminar, course, training, talk, expo) for halal executives. Return JSON {"is_event":true|false,"kind":"competency|awareness|executive|auditor|other","title":"","title_bm":"","date_start":"YYYY-MM-DDTHH:MM","date_end":"YYYY-MM-DDTHH:MM or empty","venue":"","link":"","description":""}. kind: competency for a halal competency course (Pensijilan Halal, Jurusertu, SJH), awareness for a halal awareness talk or briefing, executive for a Halal Executive course or certificate, auditor for an internal halal auditor course, else other. Dates in Malaysia time as printed; if the year is not printed use the next date on or after TODAY. Time 09:00 if no time is printed. title in English, title_bm in Bahasa Malaysia (Malaysian, never Indonesian); keep the official name as printed in the language it is printed. venue as printed (or "Online" / the platform). link: a registration or info URL printed on the poster, else empty. description: 2-4 short sentences: organiser, who it is for, fee if printed, contact as printed. Never invent a date, fee or link that is not on the poster.';
+var EVENT_READ = 'You read a poster or announcement for an event in Malaysia (seminar, course, training, talk, expo) for halal executives. Return JSON {"is_event":true|false,"kind":"competency|awareness|executive|auditor|other","title":"","title_bm":"","date_start":"YYYY-MM-DDTHH:MM","date_end":"YYYY-MM-DDTHH:MM or empty (the last day when it runs over several days; 31 December for a training calendar or schedule of a whole year)","venue":"","link":"","description":""}. kind: competency for a halal competency course (Pensijilan Halal, Jurusertu, SJH), awareness for a halal awareness talk or briefing, executive for a Halal Executive course or certificate, auditor for an internal halal auditor course, else other. Dates in Malaysia time as printed; if the year is not printed use the next date on or after TODAY. Time 09:00 if no time is printed. title in English, title_bm in Bahasa Malaysia (Malaysian, never Indonesian); keep the official name as printed in the language it is printed. venue as printed (or "Online" / the platform). link: a registration or info URL printed on the poster, else empty. description: 2-4 short sentences: organiser, who it is for, fee if printed, contact as printed. Never invent a date, fee or link that is not on the poster.';
 // First-page preview of a PDF or Office poster, as a data URL, so the page can
 // read a QR code that is part of it (Apps Script cannot decode one itself). A
 // picture poster is read from the file the page already holds.

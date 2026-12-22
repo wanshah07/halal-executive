@@ -26,7 +26,7 @@ Attachments carry the text read out of them in `content` (OCR of screenshots and
 Return JSON only:
 {"items":[{"relevant":true,"category":"halal|food|cosmetic","subcategory":"short topic","id":"existing FAQ id or null","question_en":"","question_bm":"","answer_formal_en":"","answer_layman_en":"","answer_formal_bm":"","answer_layman_bm":"","confidence":"high|medium|low","source_msg_ids":["..."]}],
  "documents":[{"source_msg_id":"","attachment_name":"","title":"","kind":"certificate|circular|form|guideline|poster|other","category":"halal|food|cosmetic"}],
- "events":[{"source_msg_id":"","title":"","title_bm":"","date_start":"ISO or empty","venue":"","link":"","description":"","kind":"competency|awareness|executive|auditor|other"}],
+ "events":[{"source_msg_id":"","title":"","title_bm":"","date_start":"ISO or empty","date_end":"ISO last day when it runs over more than one day (31 December for a calendar of a whole year), else empty","venue":"","link":"","description":"","kind":"competency|awareness|executive|auditor|other"}],
  "guidelines":[{"source_msg_id":"","title":"","title_bm":"","issuer":"","link":"","category":"halal|food|cosmetic","summary_en":"","summary_bm":""}],
  "vacancies":[{"source_msg_id":"","title":"","title_bm":"","employer":"","location":"","state":"","job_type":"","salary":"","requirements":"","description":"","apply_link":"","apply_email":"","apply_phone":"","closing_date":"","category":"halal|food|cosmetic"}]}"""
 

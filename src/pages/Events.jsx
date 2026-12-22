@@ -3,7 +3,7 @@ import { safeUrl, imageUrl } from '../lib/safe'
 import { EVENT_KINDS } from '../lib/config'
 import Segment from '../components/Segment'
 import { t } from '../lib/i18n'
-import { fmtDateTime, eventPast } from '../lib/util'
+import { fmtEventDates, eventPast } from '../lib/util'
 import EventCard from '../components/EventCard'
 import { ICON, ArrowUpRight } from '../components/Icon'
 
@@ -34,13 +34,13 @@ export default function Events({ lang, data, sub }) {
         columns={[
           { key: 'kind', label: t(lang, 'event_kind'), render: (e) => kindChip(e.kind, lang) },
           { key: 'title', label: t(lang, 'title'), render: title },
-          { key: 'date_start', label: t(lang, 'date'), render: (e) => fmtDateTime(e.date_start, lang) },
+          { key: 'date_start', label: t(lang, 'date'), render: (e) => fmtEventDates(e, lang) },
           { key: 'venue', label: t(lang, 'venue') },
           { key: 'link', label: t(lang, 'register'), render: (e) => safeUrl(e.link) ? <a className="text-brand-600 hover:underline" href={safeUrl(e.link)} target="_blank" rel="noreferrer" aria-label={t(lang, 'register')}><ArrowUpRight {...ICON} size={16} /></a> : '—' },
         ]}
         renderCard={(e, i) => (
           <EventCard key={e.id} priority={i === 0 && !posters.length} lang={lang} url={e.poster_url} file={e.poster_file} title={title(e)} chip={kindChip(e.kind, lang)}
-            date={fmtDateTime(e.date_start, lang)} venue={e.venue} description={e.description} link={e.link} cal={e} />
+            date={fmtEventDates(e, lang)} venue={e.venue} description={e.description} link={e.link} cal={e} />
         )} />
     </div>
   )

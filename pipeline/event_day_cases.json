@@ -1,0 +1,14 @@
+[
+ {"name":"one day","e":{"title":"Food Labelling Training","date_start":"2026-12-18T16:00:00.000Z"},"last":"2026-12-19"},
+ {"name":"three-day course","e":{"title":"Halal Executive Course","date_start":"2026-12-14","date_end":"2026-12-16"},"last":"2026-12-16"},
+ {"name":"end stored as a UTC instant","e":{"title":"Course","date_start":"2026-12-13T16:00:00.000Z","date_end":"2026-12-15T16:00:00.000Z"},"last":"2026-12-16"},
+ {"name":"HDC year calendar, no end","e":{"title":"HDC Halal Training Calendar 2027","date_start":"2026-12-31T16:00:00.000Z"},"last":"2027-12-31"},
+ {"name":"IFSTC year schedule, no end","e":{"title":"IFSTC (Ministry of Health) 2027 Training Schedule - food handler","date_start":"2027-01-18T16:00:00.000Z"},"last":"2027-12-31"},
+ {"name":"title only in Malay","e":{"title":"","title_bm":"Kalendar Latihan 2027","date_start":"2027-01-01"},"last":"2027-12-31"},
+ {"name":"a month's schedule is not a year","e":{"title":"Training Schedule January 2027","date_start":"2027-01-05"},"last":"2027-01-05"},
+ {"name":"year in the title is not a calendar","e":{"title":"Muzakarah Fiqh Halal 2027","date_start":"2027-01-12T09:00:00+08:00"},"last":"2027-01-12"},
+ {"name":"calendar of another year","e":{"title":"Training Calendar 2028","date_start":"2027-12-01"},"last":"2027-12-01"},
+ {"name":"end before the start is ignored","e":{"title":"Course","date_start":"2026-12-14","date_end":"2026-12-01"},"last":"2026-12-14"},
+ {"name":"an end years away is ignored","e":{"title":"Course","date_start":"2026-12-14","date_end":"2036-12-14"},"last":"2026-12-14"},
+ {"name":"no date","e":{"title":"HACCP Internal Audit Course"},"last":""}
+]
