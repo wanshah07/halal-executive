@@ -860,3 +860,8 @@
     `KIOS_TEXT_DAILY`), half of it for visitors (`PUBLIC_CALL`), counted in `kios_text_day`; Admin -> AI model has the switch (Settings `llm_backup`, on unless 'false'), and
     "only this one" also means no backup. With the limit reached, the switch off or an older Code.gs, messages simply wait (rule 65). The watchdog mail and the daily report say when it is
     in use. Tests: `scripts/test-rules.mjs`, `BackupTest` in `pipeline/test_outage.py`.
+67. **A reply in the wrong form is a failed AI, never "nothing useful here"** (22 Dec 2026). The AFIQ model `admingay`, picked in Admin while the gateway's other models refused, answered the
+    group's messages ({"replies": [...]}) instead of listing what they hold, 4 times out of 4 with the real prompt. `shape()` reads such a reply as empty, so every message would have been marked
+    done with nothing taken from it. `complete_json(..., need=(keys))` in `llm_router.py` now refuses a reply with none of the keys asked for: the next AI is tried, then Wanshah 3, else the messages
+    wait. A try is counted only when some AI does keep the form on an easy text (`_obeys`). Pass `need` on every new `complete_json` whose empty answer would be believed. Before choosing a model in Admin,
+    know that its Test button proves it answers, not that it keeps the form. Tests: `WrongFormTest` in `pipeline/test_outage.py`.

@@ -77,7 +77,7 @@ def run():
     for i in range(0, len(fresh), 20):
         chunk = fresh[i:i + 20]
         try:
-            out = llm_router.complete_json([{"role": "system", "content": NEWS_SYSTEM}, {"role": "user", "content": json.dumps([{"i": k, "title": c["title"], "source": c["source"]} for k, c in enumerate(chunk)], ensure_ascii=False)}], max_tokens=3000)
+            out = llm_router.complete_json([{"role": "system", "content": NEWS_SYSTEM}, {"role": "user", "content": json.dumps([{"i": k, "title": c["title"], "source": c["source"]} for k, c in enumerate(chunk)], ensure_ascii=False)}], max_tokens=3000, need=("items",))
         except llm_router.LLMError as e:
             err = str(e); print("LLM failed:", err, file=sys.stderr); break
         provider, model = out["provider"], out["model"]

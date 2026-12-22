@@ -182,6 +182,38 @@ class BackupTest(OutageTest):
         self.assertIn(lr.complete_json([{"role": "user", "content": "x"}])["provider"], ("AFIQ", "MIRELD"))
 
 
+class WrongFormTest(BackupTest):
+    """An AI that ignores the form asked for must never mark a message as read (22 Dec 2026)."""
+    CHAT = Resp(200, json.dumps({"choices": [{"message": {"content": json.dumps({"replies": [{"to": "R1", "text": "Waalaikumussalam"}]})}}]}))
+
+    def test_nobody_keeps_the_form_messages_wait(self):
+        lr._cfg["backup"] = False
+        self.ai(lambda t: self.CHAT)
+        for _ in range(10):
+            self.assertEqual(self.run_it(), 1)
+        self.assertEqual(self.status(), {"new": 25})
+        self.assertTrue(all("try" not in str(r.get("notes") or "") for r in self.raw.values()))
+
+    def test_wanshah_3_takes_over(self):
+        self.ai(lambda t: self.CHAT)
+        self.assertEqual(self.run_it(), 0)
+        self.assertEqual(self.status(), {"skipped": 25})
+        self.assertIn("KIOS", str(self.logs[-1]))
+
+    def test_wanshah_3_ignores_it_too(self):
+        self.ai(lambda t: self.CHAT)
+        self.reply = {"ok": True, "text": '{"replies": []}', "model": "m"}
+        self.assertEqual(self.run_it(), 1)
+        self.assertEqual(self.status(), {"new": 25})
+
+    def test_one_text_that_upsets_every_ai_does_not_block_the_queue(self):
+        lr._cfg["backup"] = False
+        self.ai(lambda t: self.CHAT if "soalan halal 7\"" in t else GOOD)
+        for _ in range(3):
+            self.run_it()
+        self.assertEqual(self.status(), {"skipped": 24, "error": 1})
+
+
 class LastDayTest(unittest.TestCase):
     def test_same_rule_as_codegs_and_the_page(self):
         for c in json.loads((pathlib.Path(__file__).parent / "event_day_cases.json").read_text("utf8")):

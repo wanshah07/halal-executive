@@ -48,8 +48,9 @@ class LLMError(RuntimeError):
     """`status` = the HTTP status a gateway refused with (0 when it was something else). `outage` = every
     allowed provider refused for a reason of its own (no quota, rate limit, bad key), so the message that
     was sent is not to blame."""
-    def __init__(self, msg, status=0, outage=False, why=""):
+    def __init__(self, msg, status=0, outage=False, why="", misfit=False):
         super().__init__(msg)
+        self.misfit = misfit       # it answered, but not in the form asked for
         self.status, self.outage, self.why = status, outage, why   # why: diagnose()'s verdict, when already known
 
 
@@ -267,7 +268,31 @@ _down_at, _backup_off = 0.0, False
 NO_BACKUP = re.compile(r"backup is off|backup daily limit|unknown action|KIOS_API_KEY|HTTP (401|402|403|429)|unauthorised", re.I)
 
 
-def _backup(messages, json_mode=False, max_tokens=2000, temperature=0.2, exact=False, **_):
+def _fits(j, need):
+    """Is the reply the form that was asked for? A model that ignores its instructions sends good JSON of its own making:
+    on 22 Dec 2026 "admingay" (AFIQ) answered the group's messages ({"replies": [...]}) instead of listing what they
+    hold, 4 times out of 4. Read as "nothing useful here", that would have marked every message as done."""
+    if not need:
+        return
+    if isinstance(j, list) or (isinstance(j, dict) and any(k in j for k in need)):
+        return
+    got = ", ".join(sorted(map(str, j))[:5]) if isinstance(j, dict) else type(j).__name__
+    raise LLMError(f"wrong form: asked for {'/'.join(need)}, got {got or 'an empty object'}", misfit=True)
+
+
+def _obeys(messages, need):
+    """Does any AI keep to this form when there is nothing hard to read? If yes, the text is the trouble; if no, the AI is."""
+    easy = [m for m in messages if m.get("role") == "system"] + [{"role": "user", "content": json.dumps({"existing": [], "messages": [{"id": "T1", "text": "Selamat pagi semua"}]})}]
+    for ask in (_complete_main, _backup):
+        try:
+            ask(easy, True, need=need, max_tokens=1500)
+            return True
+        except (LLMError, ValueError):
+            pass
+    return False
+
+
+def _backup(messages, json_mode=False, max_tokens=2000, temperature=0.2, exact=False, need=None, **_):
     global _backup_off
     cfg = admin_cfg()
     if _backup_off or not cfg.get("backup") or (cfg.get("strict") and cfg.get("mode") in PROVIDERS):
@@ -287,6 +312,7 @@ def _backup(messages, json_mode=False, max_tokens=2000, temperature=0.2, exact=F
     out = {"text": j["text"], "provider": "KIOS", "model": j.get("model", "")}
     if json_mode:
         out["json"] = parse_json(out["text"])
+        _fits(out["json"], need)
     print(f"[router] Wanshah 3 (KIOS {out['model']}) answered as backup")
     return out
 
@@ -300,16 +326,17 @@ def _backup_alive():
 
 
 def complete(messages, json_mode=False, **kw):
-    """The two text AIs; Wanshah 3 only when neither of them answers anything."""
+    """The two text AIs; Wanshah 3 only when neither of them answers anything, or none keeps to the form asked for.
+    need=("items", ...): the keys of which a JSON reply must carry at least one."""
     global _down_at
     if time.time() - _down_at > DOWN_FOR:
         try:
             return _complete_main(messages, json_mode, **kw)
         except LLMError as e:
             err = e
-        if err.outage:
+        if err.outage and not err.misfit:
             time.sleep(BUSY_WAIT)            # refused: often only for a moment
-        if alive():
+        if not err.misfit and alive():
             if not err.outage:
                 err.why = "message"          # an AI answers, just not this text: another AI is not the cure
                 raise err
@@ -324,11 +351,16 @@ def complete(messages, json_mode=False, **kw):
     try:
         return _backup(messages, json_mode, **kw)
     except (LLMError, ValueError) as be:
-        dead = getattr(be, "outage", False) or not _backup_alive()
+        if err.misfit or getattr(be, "misfit", False):
+            dead = not _obeys(messages, kw.get("need"))
+            if not dead:
+                _down_at = 0.0        # the AIs do keep the form: only this text upset them, so go on asking them
+        else:
+            dead = getattr(be, "outage", False) or not _backup_alive()
         raise LLMError(f"{err} | {be}", outage=dead, why="outage" if dead else "message")
 
 
-def _complete_main(messages, json_mode=False, **kw):
+def _complete_main(messages, json_mode=False, need=None, **kw):
     """Alternate providers; fall back to the other on any error, including a
     reply that cannot be read as JSON when JSON was asked for."""
     avail = available()
@@ -338,7 +370,7 @@ def _complete_main(messages, json_mode=False, **kw):
     cfg = admin_cfg()
     pinned_only = bool(cfg.get("strict")) and cfg.get("mode") == first  # Admin: no handover
     order = [first] + ([] if pinned_only else [p for p in avail if p != first])
-    errors, refused = [], 0
+    errors, refused, misfit = [], 0, False
     for name in order:
         t0 = time.time()
         try:
@@ -351,6 +383,7 @@ def _complete_main(messages, json_mode=False, **kw):
                     # without it before handing the request on.
                     retry = _call(name, messages + [{"role": "user", "content": "Reply with the JSON object only, no other text."}], json_mode=False, **kw)
                     out = {**retry, "json": parse_json(retry["text"])}
+                _fits(out["json"], need)
             record_speed(name, time.time() - t0, True)
             if errors:
                 out["fallback_from"] = order[0]
@@ -359,10 +392,11 @@ def _complete_main(messages, json_mode=False, **kw):
         except (LLMError, requests.RequestException, ValueError) as e:
             record_speed(name, time.time() - t0, False)
             refused += getattr(e, "status", 0) in REFUSED
+            misfit = misfit or getattr(e, "misfit", False)
             errors.append(f"{name}: {e}")
             print(f"[router] {name} failed: {str(e)[:200]}")
             time.sleep(1)
-    raise LLMError("all providers failed: " + " | ".join(errors), outage=refused == len(order))
+    raise LLMError("all providers failed: " + " | ".join(errors), outage=refused == len(order), misfit=misfit)
 
 
 def alive():

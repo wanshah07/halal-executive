@@ -60,7 +60,7 @@ def read_cert(text):
     filed with no Certificates row for exactly that reason)."""
     if not (text or "").strip():
         return None, "", ""
-    out = llm_router.complete_json([{"role": "system", "content": CERT}, {"role": "user", "content": text[:8000]}], max_tokens=1200)
+    out = llm_router.complete_json([{"role": "system", "content": CERT}, {"role": "user", "content": text[:8000]}], max_tokens=1200, need=("certificate", "company"))
     j = out["json"] if isinstance(out["json"], dict) else {}
     c = j.get("certificate") if isinstance(j.get("certificate"), dict) else (j if j.get("company") else None)
     return c, out["provider"], out["model"]
@@ -387,7 +387,7 @@ def run():
                     t = ""
                 cand_text.append({"id": c["id"], "title": c["title"], "version": c.get("version"), "text": t})
             try:
-                out = llm_router.complete_json([{"role": "system", "content": CLASSIFY}, {"role": "user", "content": json.dumps({"new": {"name": f["name"], "text": f["text"][:6000]}, "current": cand_text}, ensure_ascii=False)}], max_tokens=800)
+                out = llm_router.complete_json([{"role": "system", "content": CLASSIFY}, {"role": "user", "content": json.dumps({"new": {"name": f["name"], "text": f["text"][:6000]}, "current": cand_text}, ensure_ascii=False)}], max_tokens=800, need=("relation", "certificate"))
                 provider, model, j = out["provider"], out["model"], out["json"]
             except llm_router.LLMError as e:
                 # A certificate never waits for the model: it is filed as it is and its card
