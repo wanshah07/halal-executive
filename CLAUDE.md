@@ -876,3 +876,7 @@
     (`_send` / `fold` in `llm_router.py`, verdict 3 days in `.state/rules.json`; `sendWithRules` / `foldRules` in Code.gs, 7 days in Script Property `rules_seen`); a model that sees its system message
     is sent nothing different, and nothing is probed in an outage. Send every new AI call through these, never straight to `/chat/completions`. NO RULES in Admin now means the model ignores the rules
     in both places. `need` (rule 67) stays as the last guard. Tests: `LostRulesTest`, `scripts/test-rules.mjs`.
+    **First live run with it** (22 Dec 2026, 16:26 UTC): a 25-message call passed 120 s, `alive()` asked only the quick model (`glm-5.4`, down) and called it an outage, so Wanshah 3 took over through the
+    older Code.gs, whose model never saw the rules, and marked messages as empty. Now `alive()` asks the quick AND the main model, AFIQ gets 240 s, the pipeline always sends the backup its rules in the question,
+    a batch reply must carry `items`, and calls that were halved grow back to full size after a success (they stayed at one message, which also parts a question from its replies). `reread_backup.py`
+    (job of the same name, one repair, fixed cut-off) queued those messages again.

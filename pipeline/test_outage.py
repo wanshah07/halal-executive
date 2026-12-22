@@ -250,6 +250,46 @@ class LostRulesTest(OutageTest):
         self.assertEqual([x["type"] for x in m[0]["content"]], ["text", "image_url"])
 
 
+class SmallCallsTest(OutageTest):
+    test_ten_runs_of_outage_lose_nothing_and_then_everything_is_read = None
+    test_messages_lost_to_an_earlier_outage_come_back = None
+
+    def test_calls_grow_again_after_a_failure(self):
+        sizes, state = [], {"n": 0}
+
+        def fn(t):
+            if "soalan" not in t:
+                return GOOD
+            sizes.append(t.count("soalan halal"))
+            state["n"] += 1
+            return Resp(500, "slow") if state["n"] <= 6 else GOOD     # three rounds of two providers
+        self.ai(fn)
+        self.run_it()
+        self.assertEqual(self.status(), {"skipped": 25})
+        self.assertGreater(sizes[-1], 3)
+
+    def test_quick_model_down_main_model_up_is_not_an_outage(self):
+        lr.fast_model = lambda *a, **k: "quick"
+        lr._post = lambda p, key, model, *a: QUOTA if model == "quick" else GOOD
+        self.assertTrue(lr.alive())
+
+    def test_the_backup_gets_the_rules_in_the_question(self):
+        got, keep = [], lr.requests.post
+        lr._cfg, lr._backup_off = {"mode": "auto", "backup": True}, False
+        lr.requests.post = lambda url, data=None, **k: got.append(json.loads(data)) or Resp(200, json.dumps({"ok": True, "text": "x"}))
+        try:
+            lr._backup([{"role": "system", "content": "RULES"}, {"role": "user", "content": "q"}])
+        finally:
+            lr.requests.post = keep
+        self.assertEqual([m["role"] for m in got[0]["messages"]], ["user"])
+
+    def test_reread_picks_only_what_the_backup_read_then(self):
+        import reread_backup
+        row = lambda i, m, t, s="skipped": {"id": i, "model": m, "processed_at": t, "status": s}
+        rows = [row("a", "KIOS:x", "2026-12-22T16:31:56Z"), row("b", "AFIQ:y", "2026-12-22T16:31:56Z"), row("c", "KIOS:x", "2026-12-22T18:00:00Z"), row("d", "KIOS:x", "2026-12-22T16:36:06Z", "processed"), row("e", "KIOS:x", "2026-12-01T00:00:00Z")]
+        self.assertEqual(reread_backup.picked(rows, "2026-12-22T17:30"), ["a", "d"])
+
+
 class LastDayTest(unittest.TestCase):
     def test_same_rule_as_codegs_and_the_page(self):
         for c in json.loads((pathlib.Path(__file__).parent / "event_day_cases.json").read_text("utf8")):

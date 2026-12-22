@@ -574,7 +574,7 @@ def run(sources, max_batches, dry, minutes=20, attachments=None):
         user = json.dumps({"existing": [] if files_lane else existing_faq_digest(faq), "messages": msgs}, ensure_ascii=False)
         try:
             out = llm_router.complete_json([{"role": "system", "content": SYSTEM}, {"role": "user", "content": user}], max_tokens=3500 if files_lane else 6000, fast=files_lane,
-                                           need=("items", "documents", "events", "guidelines", "vacancies"))
+                                           need=("items",))
         except llm_router.LLMError as e:
             last_err = str(e)
             print("LLM failed on both providers:", last_err, file=sys.stderr)
@@ -610,6 +610,9 @@ def run(sources, max_batches, dry, minutes=20, attachments=None):
                     print("try not counted:", ue, file=sys.stderr)
             continue
         fails = busy = 0
+        # Back towards full size after a failure made the calls smaller: one message per call is slow, and a question
+        # read without the replies that follow it gets a poorer answer.
+        cap = min(cap * 2, 10 if files_lane else BATCH)
         provider, model = out["provider"], out["model"]
         j = shape(out["json"])
         if out.get("fallback_from"):

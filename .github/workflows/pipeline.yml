@@ -15,14 +15,14 @@ on:
   workflow_dispatch:
     inputs:
       job:
-        description: process_whatsapp | uploads | bench | process_facebook | news | organise | references | sahkan | sources | event_qr
+        description: process_whatsapp | uploads | bench | process_facebook | news | organise | references | sahkan | sources | event_qr | reread_backup
         default: process_whatsapp
 permissions: { contents: read, actions: write }  # actions: start the uploads lane
 # Uploads and filing have their own lane, so a certificate uploaded in Admin
 # is read and filed in minutes instead of waiting behind a 45-minute backlog
 # run. Only the files lane runs drive_organiser, so two runs never file the
 # same document.
-concurrency: { group: "${{ (inputs.job == 'uploads' || inputs.job == 'organise' || inputs.job == 'bench') && 'files' || 'pipeline' }}", cancel-in-progress: false }
+concurrency: { group: "${{ inputs.job == 'reread_backup' && 'repair' || (inputs.job == 'uploads' || inputs.job == 'organise' || inputs.job == 'bench') && 'files' || 'pipeline' }}", cancel-in-progress: false }
 jobs:
   run:
     runs-on: ubuntu-latest
@@ -119,6 +119,7 @@ jobs:
               phase 12 "Find official sources for open points" python find_sources.py --limit 30 --minutes 10 ;;
             sources)    phase 14 "Find official sources for open points" python find_sources.py --limit 40 --minutes 12 ;;
             event_qr)   phase 20 "Read QR codes on event posters" python event_qr.py ;;
+            reread_backup) phase 10 "Queue again what the backup read without its rules" python reread_backup.py --before "2026-12-22T17:30" ;;
             *) echo "unknown job"; exit 1 ;;
           esac
           python phase.py "$JOB" $([ $RC -eq 0 ] && echo done || echo failed) "run finished" || true

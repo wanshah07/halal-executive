@@ -38,7 +38,7 @@ import requests
 
 PROVIDERS = {
     "MIRELD": {"base": "https://api.mireld.my/v1", "key": "MIRELD_API_KEY", "model": "MIRELD_MODEL", "timeout": int(os.environ.get("MIRELD_TIMEOUT", "60"))},
-    "AFIQ":   {"base": "https://rootsys.cloud/v1",  "key": "AFIQ_API_KEY",   "model": "AFIQ_MODEL",   "timeout": int(os.environ.get("AFIQ_TIMEOUT", "120"))},
+    "AFIQ":   {"base": "https://rootsys.cloud/v1",  "key": "AFIQ_API_KEY",   "model": "AFIQ_MODEL",   "timeout": int(os.environ.get("AFIQ_TIMEOUT", "240"))},
 }
 ORDER = ["MIRELD", "AFIQ"]
 STATE = pathlib.Path(os.environ.get("STATE_DIR", pathlib.Path(__file__).parent / ".state"))
@@ -359,7 +359,9 @@ def _backup(messages, json_mode=False, max_tokens=2000, temperature=0.2, exact=F
     if _backup_off or not cfg.get("backup") or (cfg.get("strict") and cfg.get("mode") in PROVIDERS):
         raise LLMError("KIOS: no backup", outage=True)
     import he_api
-    body = {"action": "llm_backup", "token": he_api.TOKEN, "messages": messages, "opts": {"json": json_mode, "max_tokens": max_tokens, "temperature": temperature, "exact": exact}}
+    # Always with the rules in the question: this side cannot see whether its model reads system messages, and on
+    # 22 Dec 2026 one that does not read 17 messages without any rule and called 14 of them empty.
+    body = {"action": "llm_backup", "token": he_api.TOKEN, "messages": fold(messages), "opts": {"json": json_mode, "max_tokens": max_tokens, "temperature": temperature, "exact": exact}}
     try:   # one attempt: he_api.post would repeat a call that costs credit
         r = requests.post(he_api.API, data=json.dumps(body).encode("utf-8"), headers={"Content-Type": "text/plain;charset=utf-8"}, timeout=170)
         j = r.json()
@@ -467,14 +469,21 @@ def alive():
     if cfg.get("strict") and cfg.get("mode") in avail:
         avail = [cfg["mode"]]
     for name in avail:
+        # The quick model may be down while the main one works (glm-5.4 and admingay, 22 Dec 2026: a slow batch was
+        # taken for an outage and handed to the backup), so both are asked when they differ.
         try:
-            _call(name, [{"role": "user", "content": "Reply with the word OK."}], max_tokens=16, fast=True)
-            return True
-        except LLMError as e:
-            if "empty completion" in str(e):   # it answered; a thinking model spent the 16 tokens first
+            models = list(dict.fromkeys([fast_model(name) or resolve_model(name), resolve_model(name)]))
+        except (LLMError, requests.RequestException, ValueError):
+            continue
+        for m in models:
+            try:
+                _call(name, [{"role": "user", "content": "Reply with the word OK."}], max_tokens=16, model=m)
                 return True
-        except (requests.RequestException, ValueError):
-            pass
+            except LLMError as e:
+                if "empty completion" in str(e):   # it answered; a thinking model spent the 16 tokens first
+                    return True
+            except (requests.RequestException, ValueError):
+                pass
     return False
 
 
