@@ -298,8 +298,14 @@ def _call(name, messages, json_mode=False, max_tokens=2000, temperature=0.2, mod
                 break
     if r.status_code >= 300:
         raise LLMError(f"{name} HTTP {r.status_code}: {r.text[:200]}", status=r.status_code)
-    j = r.json()
-    text = (((j.get("choices") or [{}])[0].get("message") or {}).get("content")) or ""
+    said = lambda r: (((r.json().get("choices") or [{}])[0].get("message") or {}).get("content")) or ""
+    text = said(r)
+    if not text.strip() and max_tokens >= 500:
+        # A thinking model can spend the whole allowance before its first word (admingay on 20 headlines, 22 Dec 2026).
+        r = _send(name, p, key, model, messages, json_mode, min(12000, max_tokens * 3), temperature)
+        if r.status_code >= 300:
+            raise LLMError(f"{name} HTTP {r.status_code}: {r.text[:200]}", status=r.status_code)
+        text = said(r)
     if not text.strip():
         raise LLMError(f"{name}: empty completion")
     return {"text": text, "provider": name, "model": model}

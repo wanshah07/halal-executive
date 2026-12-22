@@ -268,6 +268,12 @@ class SmallCallsTest(OutageTest):
         self.assertEqual(self.status(), {"skipped": 25})
         self.assertGreater(sizes[-1], 3)
 
+    def test_a_thinking_model_that_said_nothing_gets_more_room(self):
+        room = []
+        lr._post = lambda p, key, model, messages, json_mode, max_tokens, *a: room.append(max_tokens) or (GOOD if max_tokens > 3000 else Resp(200, '{"choices":[{"message":{"content":""}}]}'))
+        self.assertTrue(lr.complete_json([{"role": "user", "content": "x"}], max_tokens=3000, need=("items",))["json"])
+        self.assertEqual(room, [3000, 9000])
+
     def test_quick_model_down_main_model_up_is_not_an_outage(self):
         lr.fast_model = lambda *a, **k: "quick"
         lr._post = lambda p, key, model, *a: QUOTA if model == "quick" else GOOD
