@@ -121,4 +121,10 @@ ctx.readSettings = () => ({ llm_model_AFIQ: 'main-m', llm_fast_AFIQ: 'quick-m' }
 reply = new Proxy({}, { get: (_, n) => (n === 'AFIQ' && sent.model === 'main-m' ? said('main answered') : busy) })
 r = ctx.complete(ask, { fast: true }); assert.deepEqual([r.provider, r.model, r.text], ['AFIQ', 'main-m', 'main answered'])
 assert.deepEqual(Object.keys(ctx.noModel({ ok: true, provider: 'AFIQ', model: 'main-m' })), ['ok', 'provider'])
+
+// ---- All the room went on thinking: the same AI is asked again with twice as much; a reader never sees a gateway's words ----
+const room = []
+reply = new Proxy({}, { get: (_, n) => { if (n !== 'AFIQ' || sent.model !== 'main-m') return busy; room.push(sent.max_tokens); return room.length === 1 ? [200, { choices: [{ message: { content: '' }, finish_reason: 'length' }] }] : said('second try') } })
+r = ctx.complete(ask, { fast: true, whole: true, max_tokens: 1500 }); assert.deepEqual([r.text, ...room], ['second try', 1500, 3000])
+assert.ok(!/MIRELD|AFIQ|KIOS|HTTP/.test(ctx.aiSorry('bm') + ctx.aiSorry('en')))
 console.log(`rules ok: ${cases.length} event cases in Code.gs and the page, AI check and its mails, Wanshah 3 backup, new key and model tests, lost rules, quick model down`)

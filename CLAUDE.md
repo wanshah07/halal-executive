@@ -884,3 +884,4 @@
     models, base URLs and gateway names are for Admin only.
 71. **A quick model that is down is replaced by the main one first** (22 Dec 2026): `callProvider` in Code.gs and `_call` in `llm_router.py` ask the same AI's main model on 429/5xx before another AI is tried.
     Group messages go 12 to a call, not 25. The public feed and the Assistant/References replies no longer carry `model` (`noModel` in Code.gs); the status route still does, for Admin's card.
+    Visitors' failed questions show `aiSorry`, never a gateway's own words (those go to the Apps Script log); a reply that is empty because the thinking used the room is asked again with twice as much.

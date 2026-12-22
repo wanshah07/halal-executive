@@ -298,6 +298,8 @@ function rawStats() {
   return stats;
 }
 
+// A reader gets a plain sentence; the gateways' own words go to the Apps Script log (Executions) for the admin.
+function aiSorry(lang) { return lang === 'bm' ? 'AI tidak dapat menjawab buat masa ini. Sila cuba lagi sebentar lagi.' : 'The AI cannot answer right now. Please try again in a few minutes.'; }
 // Which model wrote something is for Admin only (Wan, 22 Dec 2026: "Hide model names").
 function noModel(r) { if (r && typeof r === 'object') { delete r.model; delete r.first_error; } return r; }
 function publicData() {
@@ -1751,8 +1753,9 @@ function callProvider(name, messages, opts) {
   markProvider(name, model);
   var j = JSON.parse(r.getContentText());
   var text = j.choices && j.choices[0] && j.choices[0].message && (j.choices[0].message.content || '');
-  if (!text) throw new Error(name + ' empty completion');
-  return { text: text, provider: name, model: model, finish: (j.choices[0].finish_reason || '') };
+  // Nothing said because the thinking used up the room: complete() asks again with twice as much.
+  if (!text && !(opts && opts.whole && j.choices && j.choices[0] && j.choices[0].finish_reason === 'length')) throw new Error(name + ' empty completion');
+  return { text: text || '', provider: name, model: model, finish: (j.choices[0].finish_reason || '') };
 }
 
 // Automatic: the faster provider leads; Admin can pin one. If the provider that
@@ -1811,7 +1814,7 @@ function kiosBackup(messages, opts) {
   props().setProperty('kios_text_day', JSON.stringify({ day: b.day, n: b.n + 1 }));
   var model = kiosModel('vision', false);
   var ask = function (json) { return sendWithRules('KIOS|' + model, messages, function (m) {
-    var p = { model: model, messages: m, temperature: o.temperature || 0.2, max_tokens: o.exact ? o.max_tokens : Math.max(o.max_tokens || 0, 2000) };
+    var p = { model: model, messages: m, temperature: o.temperature || 0.2, max_tokens: o.exact ? o.max_tokens : Math.max(o.max_tokens || 0, o.whole ? 5000 : 2000) };
     if (json) p.response_format = { type: 'json_object' };
     return kiosFetch('/chat/completions', { method: 'post', contentType: 'application/json', payload: JSON.stringify(p) });
   }); };
@@ -1952,7 +1955,7 @@ function chat(b) {
   try {
     var r = complete([{ role: 'system', content: sys }, { role: 'user', content: 'Context:\n' + (ctx || '(none)') + '\n\nQuestion: ' + b.question }], { max_tokens: 1500, fast: true, whole: true });
     return { ok: true, answer: String(r.text).replace(/<think>[\s\S]*?<\/think>/g, '').trim(), provider: r.provider, model: r.model };
-  } catch (e) { return { ok: false, error: String(e.message || e) }; }
+  } catch (e) { console.error('chat: ' + (e.message || e)); return { ok: false, error: aiSorry(b.lang) }; }
 }
 
 // Utility: list models each gateway enables, and which one auto picks.
@@ -2163,7 +2166,7 @@ function askReferences(b) {
   var user = 'Passages:\n' + passages.map(function (p) { return '[' + p.n + '] ' + p.title + ', page ' + p.page + '\n' + p.text; }).join('\n\n') + '\n\nQuestion: ' + q;
   var r;
   try { r = complete([{ role: 'system', content: sys }, { role: 'user', content: user }], { max_tokens: 1800, json: true, fast: true, temperature: 0.1, whole: true }); }
-  catch (e) { return { ok: false, error: 'The AI did not answer: ' + String(e.message || e).slice(0, 200) }; }
+  catch (e) { console.error('ask: ' + (e.message || e)); return { ok: false, error: aiSorry(b.lang) }; }
   var j = r.json || {};
   var byN = {}; passages.forEach(function (p) { byN[p.n] = p; });
   // Only citations that point at a passage we actually sent survive.
