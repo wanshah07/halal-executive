@@ -290,7 +290,10 @@ def _call(name, messages, json_mode=False, max_tokens=2000, temperature=0.2, mod
     if r.status_code in TEMP_DOWN and not fixed:
         # The chosen model is down for the moment: another model of the same gateway answers
         # before the request is handed to the other provider.
-        for alt in other_models(name, model):
+        # The main model first when the quick one is down: on 22 Dec 2026 the main (admingay) was the only one of 27
+        # that worked, and the files lane never tried it.
+        main = resolve_model(name) if fast else model
+        for alt in ([main] if main != model else []) + [m for m in other_models(name, model) if m != main]:
             print(f"[router] {name} {model} answered {r.status_code}; trying {alt}")
             r2 = _send(name, p, key, alt, messages, json_mode, max_tokens, temperature)
             if r2.status_code < 300:

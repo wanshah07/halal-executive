@@ -115,4 +115,10 @@ assert.equal(ctx.kiosVision({ system: 'RULES HERE', prompt: 'p', url: 'data:x' }
 assert.equal(ctx.kiosTest({ kind: 'text' }).works, true); assert.equal(ctx.llmTest({ provider: 'AFIQ', model: 'glm-5.3' }).works, true)
 lose = false; store.rules_seen = '{}'
 assert.equal(ctx.complete(job).text, 'by the rules'); asked.length = 0; ctx.complete(job); assert.equal(sent.messages[0].role, 'system', 'a model that sees its rules is sent nothing different')
-console.log(`rules ok: ${cases.length} event cases in Code.gs and the page, AI check and its mails, Wanshah 3 backup, new key and model tests, lost rules`)
+
+// ---- The quick model is down, the main one works: no handover to another AI ----
+ctx.readSettings = () => ({ llm_model_AFIQ: 'main-m', llm_fast_AFIQ: 'quick-m' }); ctx.nextProvider = () => 'AFIQ'
+reply = new Proxy({}, { get: (_, n) => (n === 'AFIQ' && sent.model === 'main-m' ? said('main answered') : busy) })
+r = ctx.complete(ask, { fast: true }); assert.deepEqual([r.provider, r.model, r.text], ['AFIQ', 'main-m', 'main answered'])
+assert.deepEqual(Object.keys(ctx.noModel({ ok: true, provider: 'AFIQ', model: 'main-m' })), ['ok', 'provider'])
+console.log(`rules ok: ${cases.length} event cases in Code.gs and the page, AI check and its mails, Wanshah 3 backup, new key and model tests, lost rules, quick model down`)

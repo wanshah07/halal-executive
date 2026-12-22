@@ -37,7 +37,7 @@ RISKY = re.compile(r"(https?://|www\.|\+?6?01\d[\s-]?\d{3,4}[\s-]?\d{4}|wa\.me)"
 PHONE = re.compile(r"(\+?6?01\d[\s-]?\d{3,4}[\s-]?\d{4}|https?://wa\.me/\S+|wa\.me/\S+)", re.I)
 MARKER = re.compile(r"\[SAHKAN", re.I)
 
-BATCH = 25
+BATCH = 12               # 25 took over 2 minutes and often failed on the one model that works (22 Dec 2026)
 CHAR_BUDGET = 40000      # per model call; rows with long attachments make smaller batches
 ATTACH_CHARS = 6000      # text kept from one attachment
 

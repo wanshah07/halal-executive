@@ -298,6 +298,8 @@ function rawStats() {
   return stats;
 }
 
+// Which model wrote something is for Admin only (Wan, 22 Dec 2026: "Hide model names").
+function noModel(r) { if (r && typeof r === 'object') { delete r.model; delete r.first_error; } return r; }
 function publicData() {
   var settings = stripLlm(readSettings());
   var now = Date.now();
@@ -308,7 +310,7 @@ function publicData() {
     // Open points to confirm are for the admin only.
     // source_refs are WhatsApp message ids, which carry the group id (a phone
     // number): admin only, like the open points to confirm.
-    faq: noMarks(readTab('FAQ').filter(function (r) { return r.status === 'published'; }).map(function (r) { delete r.verify_notes; delete r.source_refs; delete r.approved_at; return r; })),
+    faq: noMarks(readTab('FAQ').filter(function (r) { return r.status === 'published'; }).map(function (r) { delete r.verify_notes; delete r.source_refs; delete r.approved_at; return noModel(r); })),
     guidelines: noMarks(readTab('Guidelines').filter(function (r) { return r.status !== 'hidden' && r.status !== 'draft'; })),
     // Only what an admin published (or uploaded): group files wait as drafts,
     // expired certificates and unread inbox files never show.
@@ -324,7 +326,7 @@ function publicData() {
     references: readTab('References').filter(function (r) { return r.status === 'indexed'; }).map(function (r) {
       return { id: r.id, title: r.title, issuer: r.issuer, edition: r.edition, category: r.category, pages: r.pages, summary_en: r.summary_en, summary_bm: r.summary_bm, key_points: r.key_points, indexed_at: r.indexed_at };
     }),
-    runs: runs, raw_stats: stats, generated_at: new Date().toISOString(),
+    runs: runs.map(noModel), raw_stats: stats, generated_at: new Date().toISOString(),
   };
 }
 
@@ -337,8 +339,8 @@ function doPost(e) {
     // Public actions, each rate-limited so the page cannot be used to run up
     // the model bill or flood an inbox.
     if (a === 'chat' || a === 'ask') PUBLIC_CALL = true;   // visitors may use only half of Wanshah 3's daily backup calls
-    if (a === 'chat') { if (!anonLlmAllow('chat', 30, 60, body)) return json({ ok: false, error: 'Busy, try again in a minute.' }); return json(chat(body)); }
-    if (a === 'ask') { if (!anonLlmAllow('ask', 40, 60, body)) return json({ ok: false, error: 'Busy, try again in a minute.' }); return json(askReferences(body)); }
+    if (a === 'chat') { if (!anonLlmAllow('chat', 30, 60, body)) return json({ ok: false, error: 'Busy, try again in a minute.' }); return json(noModel(chat(body))); }
+    if (a === 'ask') { if (!anonLlmAllow('ask', 40, 60, body)) return json({ ok: false, error: 'Busy, try again in a minute.' }); return json(noModel(askReferences(body))); }
     if (a === 'feedback') { if (!rate('feedback', 120, 60)) return json({ ok: false, error: 'Busy, try again in a minute.' }); return json(feedbackAdd(body.id, body.v)); }
     if (a === 'search_miss') { if (!rate('search_miss', 60, 60)) return json({ ok: true }); return json(searchMiss(body.q)); }
     if (a === 'login_request') return json(loginRequest(body.email));
@@ -1738,6 +1740,12 @@ function callProvider(name, messages, opts) {
   if ((r.getResponseCode() === 400 || r.getResponseCode() === 404) && /model/i.test(r.getContentText()) && !(opts && opts.model)) {
     var again = resolveModel(name, true, fast);
     if (again !== model) { model = again; r = post(); }
+  }
+  // The quick model is down but the main one may work: ask it before handing over to another AI (on 22 Dec 2026 every
+  // visitor's question went to Wanshah 3 because only the quick model of Wanshah 1 was down).
+  if (fast && [429, 500, 502, 503, 504].indexOf(r.getResponseCode()) >= 0 && !(opts && opts.model)) {
+    var main = resolveModel(name, false, false);
+    if (main !== model) { model = main; r = post(); }
   }
   if (r.getResponseCode() >= 300) throw new Error(name + ' HTTP ' + r.getResponseCode() + ': ' + r.getContentText().slice(0, 200));
   markProvider(name, model);

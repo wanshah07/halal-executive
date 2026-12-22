@@ -882,3 +882,5 @@
     (job of the same name, one repair, fixed cut-off) queued those messages again.
 70. **Readers see "Wanshah 1", never the model or the gateway** (Wan, 22 Dec 2026: "Hide model names"). The Assistant and References show `robotName(provider)` (src/lib/util.js) and nothing else;
     models, base URLs and gateway names are for Admin only.
+71. **A quick model that is down is replaced by the main one first** (22 Dec 2026): `callProvider` in Code.gs and `_call` in `llm_router.py` ask the same AI's main model on 429/5xx before another AI is tried.
+    Group messages go 12 to a call, not 25. The public feed and the Assistant/References replies no longer carry `model` (`noModel` in Code.gs); the status route still does, for Admin's card.

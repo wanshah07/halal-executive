@@ -274,6 +274,12 @@ class SmallCallsTest(OutageTest):
         self.assertTrue(lr.complete_json([{"role": "user", "content": "x"}], max_tokens=3000, need=("items",))["json"])
         self.assertEqual(room, [3000, 9000])
 
+    def test_quick_model_down_the_main_one_does_the_work(self):
+        lr.fast_model, tried = lambda *a, **k: "quick", []
+        lr._post = lambda p, key, model, *a: tried.append(model) or (QUOTA if model == "quick" else GOOD)
+        self.assertEqual(lr.complete_json([{"role": "user", "content": "x"}], fast=True)["model"], "m")
+        self.assertEqual(tried, ["quick", "m"])
+
     def test_quick_model_down_main_model_up_is_not_an_outage(self):
         lr.fast_model = lambda *a, **k: "quick"
         lr._post = lambda p, key, model, *a: QUOTA if model == "quick" else GOOD
