@@ -82,3 +82,8 @@ export const vacancyOver = (v, now = Date.now()) => {
   const x = vacancyExpiry(v)
   return !isNaN(x) && now >= x
 }
+
+// Who answered, as a reader sees it: the robot's name, never the gateway or the model behind it (Wan, 22 Dec 2026).
+// Admin shows the models.
+const ROBOT = { AFIQ: 'Wanshah 1', MIRELD: 'Wanshah 2', KIOS: 'Wanshah 3' }
+export const robotName = (provider) => ROBOT[provider] || ''

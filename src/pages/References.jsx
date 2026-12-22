@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { askRefs } from '../lib/api'
 import { API_URL } from '../lib/config'
 import { t } from '../lib/i18n'
-import { fmtDate } from '../lib/util'
+import { fmtDate, robotName } from '../lib/util'
 import { catChip } from '../components/CategoryFilter'
 import { ICON, ChevronDown } from '../components/Icon'
 import MorphOrb from '@/components/ui/ai-thiking-orb-and-input'
@@ -40,7 +40,6 @@ export default function References({ lang, data }) {
       return a.none ? (a.message || t(lang, 'refs_none')) : a.layman
     } catch (e) { setErr(e.message); return e.message }
   }
-  const who = { AFIQ: 'Wanshah 1', MIRELD: 'Wanshah 2', KIOS: 'Wanshah 3' }
   const extra = ans && !ans.none ? (
     <div className="space-y-4 text-sm">
       {ans.details && (
@@ -59,7 +58,7 @@ export default function References({ lang, data }) {
           </li>
         ))}</ol>
       </section>
-      <div className="text-xs text-ink-400">{ans.cached ? t(lang, 'from_cache') : `${(ans.ms / 1000).toFixed(1)} s`}{ans.provider ? ` · ${who[ans.provider] || ans.provider} (${ans.model})` : ''}{ans.confidence ? ` · ${ans.confidence}` : ''}</div>
+      <div className="text-xs text-ink-400">{ans.cached ? t(lang, 'from_cache') : `${(ans.ms / 1000).toFixed(1)} s`}{robotName(ans.provider) ? ` · ${robotName(ans.provider)}` : ''}{ans.confidence ? ` · ${ans.confidence}` : ''}</div>
     </div>
   ) : null
   return (

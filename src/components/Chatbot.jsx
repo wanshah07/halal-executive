@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { askAssistant, answersPending, loadAllAnswers, withAnswers, wantEverything } from '../lib/api'
 import { buildIndex, search } from '../lib/search'
 import { t } from '../lib/i18n'
+import { robotName } from '../lib/util'
 import { ICON, MessageCircle, X } from './Icon'
 
 // Retrieval first, model second. The page searches its own FAQ and guidelines,
@@ -25,7 +26,7 @@ export default function Chatbot({ lang, data, open, setOpen, seed }) {
     try {
       const r = await askAssistant(question, lang, context)
       if (r.offline) setMsgs((m) => [...m, { role: 'bot', text: lang === 'bm' ? 'Mod luar talian: carian sahaja. Tetapkan VITE_API_URL untuk jawapan daripada model.' : 'Offline mode: search only. Set VITE_API_URL to get model answers.' }])
-      else setMsgs((m) => [...m, { role: 'bot', text: r.answer || r.error || '—', meta: r.provider ? `${r.provider} · ${r.model}` : '' }])
+      else setMsgs((m) => [...m, { role: 'bot', text: r.answer || r.error || '—', meta: robotName(r.provider) }])
     } catch (e) {
       setMsgs((m) => [...m, { role: 'bot', text: String(e.message || e) }])
     } finally { setBusy(false) }

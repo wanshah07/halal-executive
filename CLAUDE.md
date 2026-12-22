@@ -880,3 +880,5 @@
     older Code.gs, whose model never saw the rules, and marked messages as empty. Now `alive()` asks the quick AND the main model, AFIQ gets 240 s, the pipeline always sends the backup its rules in the question,
     a batch reply must carry `items`, and calls that were halved grow back to full size after a success (they stayed at one message, which also parts a question from its replies). `reread_backup.py`
     (job of the same name, one repair, fixed cut-off) queued those messages again.
+70. **Readers see "Wanshah 1", never the model or the gateway** (Wan, 22 Dec 2026: "Hide model names"). The Assistant and References show `robotName(provider)` (src/lib/util.js) and nothing else;
+    models, base URLs and gateway names are for Admin only.
