@@ -8,19 +8,19 @@ import { icsText } from '../src/lib/ics.js'
 
 const cases = JSON.parse(fs.readFileSync(new URL('../pipeline/event_day_cases.json', import.meta.url)))
 const store = {}, mails = []
-let reply = {}
+let reply = {}, cache = {}, cacheOn = false, models = [{ id: 'glm-5.3' }, { id: 'glm-5.3-flash' }, { id: 'gpt-5-vision' }], sent = null
 const res = (code, body) => ({ getResponseCode: () => code, getContentText: () => (typeof body === 'string' ? body : JSON.stringify(body)) })
 const asked = []
 const ctx = {
   console, URL, Logger: { log() {} }, ScriptApp: {}, DriveApp: {}, SpreadsheetApp: {}, ContentService: {},
-  Utilities: { formatDate: (d) => new Date(d.getTime() + 8 * 36e5).toISOString().slice(0, 10) },
+  Utilities: { DigestAlgorithm: {}, newBlob: (x) => ({ getBytes: () => [...String(x)].map((c) => c.charCodeAt(0)) }), computeDigest: (a, b) => { const o = Array(32).fill(7); b.forEach((x, i) => { o[i % 32] = (o[i % 32] * 31 + x) & 255 }); return o }, formatDate: (d) => new Date(d.getTime() + 8 * 36e5).toISOString().slice(0, 10) },
   PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => store[k] ?? null, setProperty: (k, v) => { store[k] = v }, getProperties: () => store, deleteProperty: (k) => { delete store[k] } }) },
-  CacheService: { getScriptCache: () => ({ get: () => null, put() {}, remove() {} }) },
+  CacheService: { getScriptCache: () => ({ get: (k) => (cacheOn && cache[k]) || null, put(k, v) { cache[k] = v }, remove() {}, removeAll() {} }) },
   MailApp: { sendEmail: (m) => mails.push(m) }, Session: { getEffectiveUser: () => ({ getEmail: () => 'a@b.c' }) },
-  UrlFetchApp: { fetch: (url) => {
+  UrlFetchApp: { fetch: (url, o) => {
     const n = /mireld/.test(url) ? 'MIRELD' : /kios/.test(url) ? 'KIOS' : 'AFIQ'
-    if (/\/models$/.test(url)) return res(200, { data: [{ id: 'glm-5.3' }, { id: 'glm-5.3-flash' }, { id: 'gpt-5-vision' }] })
-    asked.push(n); return res(...reply[n])
+    if (/\/models$/.test(url)) return res(200, { data: models })
+    asked.push(n); sent = JSON.parse(o.payload); return res(...reply[n])
   } },
 }
 vm.createContext(ctx)
@@ -78,4 +78,27 @@ store.kios_text_day = JSON.stringify({ day: '2026-01-01', n: 99 }); assert.equal
 mails.length = 0
 for (let i = 0; i < 3; i++) tick({ MIRELD: quota, AFIQ: busy, KIOS: ok })
 assert.match(mails.map((m) => m.body).join('\n'), /Wanshah 3 answers text as the backup, at most 4 times/)
-console.log(`rules ok: ${cases.length} event cases in Code.gs and the page, AI check and its mails, Wanshah 3 backup`)
+
+// ---- Another KIOS key: other models, nothing remembered from the old one (22 Dec 2026) ----
+cacheOn = true; cache = {}
+models = [{ id: 'gpt-6-sol' }, { id: 'gpt-image-2' }]; ctx.VISION_OK = /sol|qwen/
+assert.equal(ctx.kiosModel('vision'), 'gpt-6-sol')
+models = [{ id: 'agnes-3.0-flash' }, { id: 'qwen4-35b' }]
+assert.equal(ctx.kiosModel('vision'), 'gpt-6-sol', 'same key: remembered')
+store.KIOS_API_KEY = 'another'; assert.equal(ctx.kiosModel('vision'), 'qwen4-35b', 'another key: asked again')
+const kc = ctx.kiosConfig(true)
+assert.deepEqual([[...kc.vision_models], [...kc.image_models]], [['qwen4-35b', 'agnes-3.0-flash'], []], 'every chat model can be chosen for reading; no chat model for making pictures')
+cacheOn = false
+// a verdict given to the old key is asked again at once
+store.talk_KIOS = JSON.stringify({ ok: true, at: new Date().toISOString(), since: 'x', tag: 'old|' }); reply.KIOS = [404, 'model_not_found']
+assert.equal(ctx.talkCheck('KIOS').ok, false)
+// ---- The tests in Admin: reads the picture, keeps to its instructions ----
+reply.KIOS = said('SIJIL 7391'); assert.equal(ctx.kiosTest({ kind: 'vision', model: 'agnes-3.0-flash' }).works, true)
+reply.KIOS = said('Red'); assert.equal(ctx.kiosTest({ kind: 'vision' }).why, 'novision'); delete store.vision_ok_KIOS; assert.equal(ctx.kiosSees(), false)
+reply.KIOS = said('SIJIL 7391'); assert.equal(ctx.kiosSees(), false, 'the no is remembered'); store.vision_ok_KIOS = JSON.stringify({ ok: false, t: Date.now(), m: 'other-model' }); assert.equal(ctx.kiosSees(), true, 'but only for that model')
+reply.KIOS = said('{"fruit":"MANGGIS"}'); assert.equal(ctx.kiosTest({ kind: 'text' }).works, true); assert.equal(sent.messages[0].role, 'system')
+reply.KIOS = said('Kuala Lumpur'); assert.equal(ctx.kiosTest({ kind: 'text' }).why, 'norules')
+reply.AFIQ = said('Kuala Lumpur'); assert.equal(ctx.llmTest({ provider: 'AFIQ', model: 'glm-5.3' }).why, 'norules')
+reply.AFIQ = said('{"fruit":"MANGGIS"}'); assert.equal(ctx.llmTest({ provider: 'AFIQ', model: 'glm-5.3' }).works, true)
+assert.equal(ctx.llmFail(new Error('KIOS HTTP 400: Model agnes-3.0-flash is a chat model. Use /v1/chat/completions')).why, 'nomodel')
+console.log(`rules ok: ${cases.length} event cases in Code.gs and the page, AI check and its mails, Wanshah 3 backup, new key and model tests`)

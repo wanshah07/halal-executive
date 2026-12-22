@@ -85,7 +85,7 @@ export default function AiTeam({ lang, runs, sample, compact = false, embedded =
 // Admin keeps the red ✗ and the grey ? so a missing ability is visible there.
 function Caps({ lang, c, p, state, center, onlyWorking }) {
   const off = state === 'offline'
-  const img = c.image ? !!(p && p.model) : p && p.sees
+  const img = p && p.sees
   const items = c.image
     ? [['cap_read_image', img], ['cap_make_image', !!(p && p.fast_model)]]
     : [['cap_read', true], ['cap_write', true], ['cap_read_image', img]]

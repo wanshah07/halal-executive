@@ -865,3 +865,8 @@
     done with nothing taken from it. `complete_json(..., need=(keys))` in `llm_router.py` now refuses a reply with none of the keys asked for: the next AI is tried, then Wanshah 3, else the messages
     wait. A try is counted only when some AI does keep the form on an easy text (`_obeys`). Pass `need` on every new `complete_json` whose empty answer would be believed. Before choosing a model in Admin,
     know that its Test button proves it answers, not that it keeps the form. Tests: `WrongFormTest` in `pipeline/test_outage.py`.
+68. **A new KIOS key starts clean, and a model must pass three tests to be trusted** (22 Dec 2026, Wan changed the key and saw 503, 400 and 404). The remembered model is kept per key (`kiosTag`), so
+    an old key's model is never asked for again; saving Wanshah 3 re-checks it at once. "Model that reads pictures" lists every chat model, likely readers first; "Model that makes pictures" lists
+    picture makers only (a chat model was offered there and answered 400). Admin's tests now prove the job: the picture test must read back 7391 for Wanshah 3 too (`kiosSees`, remembered per model;
+    it used to pass on any reply), and the text test gives a rule as a system message and fails with NO RULES when it is ignored (`keepsRules`, all three AIs). The read/write/text check uses the model
+    shown in the picker, saved or not. Tests: `scripts/test-rules.mjs`.

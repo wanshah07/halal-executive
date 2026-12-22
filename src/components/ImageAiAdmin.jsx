@@ -25,7 +25,7 @@ export default function ImageAiAdmin({ lang, embedded = false }) {
 
   async function runTest(kind) {
     setTests((x) => ({ ...x, [kind]: { run: true } }))
-    try { const r = await adminPost('img_test', { kind, model: pick[kind] }); setTests((x) => ({ ...x, [kind]: r })) }
+    try { const r = await adminPost('img_test', { kind, model: pick[kind === 'text' ? 'vision' : kind] }); setTests((x) => ({ ...x, [kind]: r })) }
     catch (e) { setTests((x) => ({ ...x, [kind]: { works: false, code: 'NO REPLY', why: 'network', error: e.message } })) }
   }
   // One press, three real calls: reads a picture, writes (makes) a picture, and
@@ -70,7 +70,7 @@ export default function ImageAiAdmin({ lang, embedded = false }) {
         <select id={`img-${kind}`} className="input" value={pick[kind]} disabled={!cfg.key} onChange={(e) => { setPick({ ...pick, [kind]: e.target.value }); setTests((x) => ({ ...x, [kind]: null })) }}>{options(kind)}</select>
         <button type="button" className="btn shrink-0" disabled={!cfg.key || (tests[kind] || {}).run} onClick={() => runTest(kind)}>{t(lang, 'ai_test')}</button>
       </div>
-      <p className="text-xs text-ink-400 mt-1">{t(lang, hint)}</p>
+      <p className="text-xs text-ink-400 mt-1">{t(lang, kind === 'image' && cfg.reachable && !(cfg.image_models || []).length ? 'img_none' : hint)}</p>
       <div className="mt-1 min-h-4">{result(kind)}</div>
     </div>
   )

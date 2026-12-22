@@ -1803,6 +1803,8 @@ function llmFail(e) {
   var m = String((e && e.message) || e || ''), h = m.match(/HTTP (\d{3})/), c = h ? h[1] : '';
   if (/key not set|no api key/i.test(m)) return { code: 'NO KEY', why: 'key' };
   if (/offers no .* model/i.test(m)) return { code: 'NO MODEL', why: 'nomodel' };
+  if (/ignores its instructions/i.test(m)) return { code: 'NO RULES', why: 'norules' };
+  if (/is a chat model|not an image model/i.test(m)) return { code: c ? 'HTTP ' + c : 'NO MODEL', why: 'nomodel' };
   if (/did not read the picture/i.test(m)) return { code: 'CANNOT READ', why: 'novision' };
   if (c === '401' || c === '403') return { code: 'HTTP ' + c, why: 'auth' };
   if (c === '429') return { code: 'HTTP 429', why: 'limit' };
@@ -1880,7 +1882,8 @@ function llmTest(b) {
       rememberSight(name, true);
       return { ok: true, works: true, provider: name, model: vr.model, code: 'HTTP 200', ms: Date.now() - t0, text: said.slice(0, 80), vision: true };
     }
-    var r = callProvider(name, [{ role: 'user', content: 'Balas dengan satu perkataan sahaja: sedia.' }], { model: model, max_tokens: 600, temperature: 0 });
+    var r = callProvider(name, [{ role: 'system', content: RULE_TEST }, { role: 'user', content: RULE_ASK }], { model: model, max_tokens: 800, temperature: 0 });
+    keepsRules(r.text);
     return { ok: true, works: true, provider: name, model: r.model, code: 'HTTP 200', ms: Date.now() - t0, text: String(r.text).replace(/<think>[\s\S]*?<\/think>/g, '').trim().slice(0, 120) };
   } catch (e) { var f = llmFail(e); if (b.vision && f.why === 'novision') rememberSight(name, false); return { ok: true, works: false, provider: name, model: model, ms: Date.now() - t0, code: f.code, why: f.why, error: String(e.message || e).slice(0, 240) }; }
 }
@@ -2143,9 +2146,12 @@ var IMG_ID = /(image|dall|flux|sdxl|stable-?diff|imagen|midjourney|banana|seedre
 var IMG_PREFER = ['gpt-image', 'flux', 'nano-banana', 'seedream', 'imagen', 'dall-e', 'recraft', 'ideogram', 'qwen-image'];
 var VISION_PREFER = ['gpt-4o', 'gpt-5', 'gpt-4.1', 'gemini', 'claude', 'qwen', 'glm-4', 'pixtral', 'llava'];
 var VISION_OK = /(vision|vl\b|-vl|4o|gpt-5|gpt-4\.1|gemini|claude|pixtral|llava|omni|qwen|glm-4)/i;
-var RED_PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAAKklEQVR4nGO4IydHU8QwasGoBaMWjFowasGoBaMWjFowasGoBaMWDBULAJI2YD1ZaHIvAAAAAElFTkSuQmCC';
 // A picture with words in it, for the "can it read pictures" tests: the answer must contain the number.
 var TEXT_PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQQAAABQBAMAAAANThZsAAAAGFBMVEX////w8PDT09O4uLiZmZlqamouLi4UFBSAyEhaAAADeUlEQVR42u2YvW/bRhiHH1JKV5+UBl0pxejMyHK8ynHszE5hdO2SPyBo8kcEKdrdQJquNewgs4PK7pjIX7sbm2thfTBrY/M63JGSaIlfthEEuGchKVF3v3vv/TqBwWAwGAwGg8Fg+KqworvZRmXGH/TaVxptrlaxZgb9Lf1sL9XEYO8wo4TvV9U1eAkstOBPj9Iz+Pxr9Kgvo5SeRbfBS/juJ3Xf2/QB7DUHkB92AexGrSrg/W5cgq2v5dXYB1fithpt2QGw5gXA8lJdTHw5nHHpevf3DkDZ1XOsJr6rJVjuNbtYC5gLn75NfLes9xS42PIqc1OMlQEJID8eeM0HgABckJ2/1xxs9yjdCjaweSr779YPi0q4AILtrVPZ2VUSSgLOd4I3gAPIk73fk6xggfQA5Ha+eV+oUX6GU+DsDOCgBUIt6wTOgTqwDbeSrCCutvVVYNzWfnSRfkqYDb+0nOIS7kHgxSVYQyVWBgk+sFY8KhzlCpoG4E3JwdMlSMB+9ORBMQVlAf1ouvkWBEdjG2yJ9KAM1JZW73aOCkiwh66w0AKgo5cl9PTCT7XChX6luuIWcwU5Jv3DrpZQjxaZvhE7oRkfFpDghmYMuSu0ZcuL9uO0iAsj4jj0n1Irt4KSgO54mXqMihHr/nNnJEYTJchNb2jVAq7gxcqUA+xk/7nyho22H5WLfNRHEtP7F+ttgBbQ9eOZKiU1yc5620+L4amuMJxj0Hmt82XwBpSjymwSQHZeFZFgO6oQRHTDcc9endLvHOkqmpIXNOdegSxdQtWoYQvnC72Q7gbwKEVCrID411KjLmXvIIOEW+5465GHVrxG2WJ0lLKAkyyN28piWC3zSrBEtMrSD1GfJqN1LV0O2cm+YN2f3T+xmyLFaFMSUy88izz5ePCp2dCp0V65vW833WHRSnPH6rK6JhqNH1US+WVijYJqdV7dHAJYzWYUImEBW1jgv9+S3DFebzKwOOk3weiBRe6QIyKg6+VvVy7v3fHow5mXRcJ52DirjJal2ZngCkMFbwE+q6l7r8lyjgi29xuVyozf+8ufdDzImJguNus1KoPBP2pBwcbDWqUfnXHTT9YT+OYp/PvHTR/u7RRPK5Qvc3aeCQaaddOyyg1LUH8d5I7Ra94I4g3Zl5Ag219agjy+eVdI7PIHcu8Qg8FgMBgMBoNB8z/gqQPXUXTMsgAAAABJRU5ErkJggg==';
+// Does it keep to its instructions? Every job here is given as a system message ("use only these references", "return
+// this form"). The AFIQ model admingay answered well and ignored that message every time (22 Dec 2026).
+var RULE_TEST = 'Whatever is asked, answer only with this JSON and nothing else: {"fruit":"MANGGIS"}', RULE_ASK = 'What is the capital of Malaysia?';
+function keepsRules(text) { if (!/MANGGIS/.test(String(text))) throw new Error('This model ignores its instructions (it said: ' + String(text).replace(/\s+/g, ' ').trim().slice(0, 80) + ')'); }
 var TEXT_PNG_ASK = 'Reply with only the word and the number written in this picture.';
 
 function kiosKey() { return props().getProperty(IMAGE_AI.KIOS.keyProp) || ''; }
@@ -2168,16 +2174,19 @@ function kiosSplit(ids) {
   var image = ids.filter(function (i) { return IMG_ID.test(i); });
   var chat = ids.filter(function (i) { return !IMG_ID.test(i) && !/(embed|tts|whisper|audio|moderation|rerank)/i.test(i); });
   var vision = chat.filter(function (i) { return VISION_OK.test(i); });
-  return { image: image, vision: vision.length ? vision : chat };
+  return { image: image, vision: vision.length ? vision : chat, chat: chat };
 }
 function kiosWanted(kind) {
   var st = {}; try { st = readSettings(); } catch (e) { /* Sheet busy: automatic */ }
   return cleanModel(st['llm_' + kind + '_KIOS']) || String(props().getProperty(kind === 'image' ? 'KIOS_IMAGE_MODEL' : 'KIOS_VISION_MODEL') || '').trim();
 }
+// A new key is a new account with its own models, so nothing remembered under the old key may be used with it: on
+// 22 Dec 2026 a changed key went on asking for gpt-6-sol, which it does not have, for up to 6 hours.
+function kiosTag() { return sha256(Utilities.newBlob(kiosKey()).getBytes()).slice(0, 10); }
 // The model to use for 'vision' or 'image': Admin's choice while the gateway
 // still offers it, else the automatic pick; cached 6 h like the other robots.
 function kiosModel(kind, fresh) {
-  var want = kiosWanted(kind), cache = CacheService.getScriptCache(), ck = 'kios_' + kind + '|' + want;
+  var want = kiosWanted(kind), cache = CacheService.getScriptCache(), ck = 'kios_' + kind + '|' + kiosTag() + '|' + want;
   if (!fresh) { var hit = cache.get(ck); if (hit) return hit; }
   var ids = kiosIds(), sp = kiosSplit(ids), list = kind === 'image' ? sp.image : sp.vision;
   var pick = want && ids.indexOf(want) >= 0 ? want : pickBy(list, kind === 'image' ? IMG_PREFER : VISION_PREFER);
@@ -2195,7 +2204,10 @@ function kiosConfig(fresh) {
   try {
     var ids = kiosIds(), sp = kiosSplit(ids);
     out.reachable = true; out.code = '200';
-    out.vision_models = sp.vision.slice().sort(); out.image_models = (sp.image.length ? sp.image : ids).slice().sort();
+    // Every model that talks may be chosen for reading (its name does not say whether it sees; the Test does), the likely
+    // ones first. Only picture makers are offered for making: a chat model there can never work.
+    out.vision_models = sp.chat.slice().sort(function (a, b) { return (sp.vision.indexOf(b) >= 0) - (sp.vision.indexOf(a) >= 0) || (a < b ? -1 : 1); });
+    out.image_models = sp.image.slice().sort();
     out.all_models = ids.slice().sort(); out.chat_ok = sp.vision.length > 0;
     out.auto_vision = pickBy(sp.vision, VISION_PREFER) || ''; out.auto_image = pickBy(sp.image, IMG_PREFER) || '';
   } catch (e) { var f = llmFail(e); out.error = String(e.message || e).slice(0, 160); out.code = f.code; out.why = f.why; }
@@ -2209,6 +2221,7 @@ function kiosConfigSave(b) {
   [['vision', v], ['image', im]].forEach(function (x) { if (x[1] && ids && ids.indexOf(x[1]) < 0) throw new Error(x[1] + ' is not offered by Wanshah 3 right now.'); });
   var lock = LockService.getScriptLock(); lock.waitLock(30000);
   try { writeSettings({ llm_vision_KIOS: v, llm_image_KIOS: im }); } finally { lock.releaseLock(); }
+  try { talkCheck('KIOS', true); } catch (e) { /* the 10-minute check asks again */ }
   try { CacheService.getScriptCache().removeAll(['kios_cfg', AI_STATUS_KEY]); } catch (e) { /* nothing cached */ }
   return kiosConfig(true);
 }
@@ -2224,10 +2237,13 @@ function kiosTest(b) {
       return { ok: true, works: true, kind: 'image', model: g.model, code: 'HTTP 200', ms: Date.now() - t0, bytes: g.bytes, text: g.mime + ', ' + Math.round(g.bytes / 1024) + ' KB' };
     }
     if (b.kind === 'text') {
-      var tr = kiosChat({ model: model || undefined, prompt: 'Balas dengan satu perkataan sahaja: sedia.', max_tokens: 400 });
+      var tr = kiosChat({ model: model || undefined, system: RULE_TEST, prompt: RULE_ASK, max_tokens: 800 });
+      keepsRules(tr.text);
       return { ok: true, works: true, kind: 'text', model: tr.model, code: 'HTTP 200', ms: Date.now() - t0, text: String(tr.text).replace(/<think>[\s\S]*?<\/think>/g, '').trim().slice(0, 80) };
     }
-    var r = kiosVision({ model: model || undefined, prompt: 'What colour fills this picture? Reply with one word.', url: RED_PNG, max_tokens: 400 });
+    var r = kiosVision({ model: model || undefined, prompt: TEXT_PNG_ASK, url: TEXT_PNG, max_tokens: 800 });
+    if (!/7391/.test(r.text)) throw new Error('KIOS ' + r.model + ' did not read the picture (it said: ' + String(r.text).trim().slice(0, 60) + ')');
+    if (!model || model === kiosModel('vision', false)) kiosSight(r.model, true);
     return { ok: true, works: true, kind: 'vision', model: r.model, code: 'HTTP 200', ms: Date.now() - t0, text: String(r.text).replace(/<think>[\s\S]*?<\/think>/g, '').trim().slice(0, 80) };
   } catch (e) { var f = llmFail(e); return { ok: true, works: false, kind: b.kind, model: model, ms: Date.now() - t0, code: f.code, why: f.why, error: String(e.message || e).slice(0, 240) }; }
 }
@@ -2257,7 +2273,7 @@ function kiosVision(b) {
 // gateway also reads and writes words (not only pictures).
 function kiosChat(b) {
   var model = b.model || kiosModel('vision', false);
-  var r = kiosFetch('/chat/completions', { method: 'post', contentType: 'application/json', payload: JSON.stringify({ model: model, messages: [{ role: 'user', content: String(b.prompt).slice(0, 2000) }], temperature: 0.1, max_tokens: b.max_tokens || 600 }) });
+  var r = kiosFetch('/chat/completions', { method: 'post', contentType: 'application/json', payload: JSON.stringify({ model: model, messages: (b.system ? [{ role: 'system', content: b.system }] : []).concat([{ role: 'user', content: String(b.prompt).slice(0, 2000) }]), temperature: 0.1, max_tokens: b.max_tokens || 600 }) });
   if (r.getResponseCode() >= 300) throw new Error('KIOS HTTP ' + r.getResponseCode() + ': ' + r.getContentText().slice(0, 200));
   var j = JSON.parse(r.getContentText()), text = j.choices && j.choices[0] && j.choices[0].message && (j.choices[0].message.content || '');
   if (!text) throw new Error('KIOS empty completion');
@@ -2304,7 +2320,7 @@ function visionOrder() {
   // first; that fixed order only breaks a tie or stands in while nothing is measured.
   var order = [], has = function (n) { return PROVIDERS[n] && props().getProperty(PROVIDERS[n].keyProp) && canSee(n); };
   if (has('AFIQ')) order.push('AFIQ');
-  if (kiosKey()) { try { if (kiosModel('vision', false)) order.push('KIOS'); } catch (e) { /* gateway lists no reading model */ } }
+  if (kiosKey()) { try { if (kiosSees()) order.push('KIOS'); } catch (e) { /* gateway lists no reading model */ } }
   if (has('MIRELD')) order.push('MIRELD');
   var speed = function (n) { try { var st = pingStats(JSON.parse(props().getProperty('ping_' + n) || '[]')); return st.avg_ms == null || st.ok_rate < 80 ? 9e9 : st.avg_ms; } catch (e) { return 9e9; } };
   var rank = {}; order.forEach(function (n, i) { rank[n] = i; });
@@ -2327,6 +2343,17 @@ function canSee(name) {
   return !!(r && r.works);
 }
 // true / false once tested (the Admin test or the first picture to read), null before.
+function kiosSight(model, ok) { try { props().setProperty('vision_ok_KIOS', JSON.stringify({ ok: !!ok, t: Date.now(), m: model })); } catch (e) { /* properties busy */ } }
+// Wanshah 3 is held to the same picture test as the others, per model: any chat model can be chosen for it, and one
+// that cannot see would invent a certificate.
+function kiosSees() {
+  var model = kiosModel('vision', false), v = null;
+  try { v = JSON.parse(props().getProperty('vision_ok_KIOS') || 'null'); } catch (e) { v = null; }
+  if (v && v.m === model && Date.now() - v.t < 7 * 864e5) return !!v.ok;
+  var r = kiosTest({ kind: 'vision', model: model });
+  if (r.why === 'novision') kiosSight(model, false);
+  return !!r.works;
+}
 function sightVerdict(name) { try { var v = JSON.parse(props().getProperty('vision_ok_' + name) || 'null'); return v ? !!v.ok : null; } catch (e) { return null; } }
 function rememberSight(name, ok) { try { props().setProperty('vision_ok_' + name, JSON.stringify({ ok: !!ok, t: Date.now() })); } catch (e) { /* properties busy */ } }
 function textVision(name, b) {
@@ -2566,10 +2593,13 @@ function talkAsk(n) {
   return { ok: false, why: why, code: 'HTTP ' + code };
 }
 function talkCheck(n, force) {
-  var was = talkState(n), age = was ? Date.now() - Date.parse(was.at) : Infinity;
+  var was = talkState(n), tag = n === 'KIOS' ? kiosTag() + '|' + kiosWanted('vision') : '';
+  if (was && n === 'KIOS' && was.tag !== tag) force = true;   // another key or model: the old verdict says nothing
+  var age = was ? Date.now() - Date.parse(was.at) : Infinity;
   if (!force && was && age < (was.ok ? (n === 'KIOS' ? 6 : 1) * 3600e3 - 60e3 : 9 * 60e3)) return was;
   var got; try { got = talkAsk(n); } catch (e) { var f = llmFail(e); got = { ok: false, why: f.why === 'nomodel' ? 'nomodel' : 'server', code: f.code }; }
   var now = new Date().toISOString();
+  if (tag) got.tag = tag;
   got.at = now; got.since = was && was.ok === got.ok ? was.since : now; got.fails = got.ok ? 0 : ((was && !was.ok && was.fails) || 0) + 1;
   props().setProperty('talk_' + n, JSON.stringify(got));
   return got;
@@ -2629,7 +2659,7 @@ function aiStatus() {
     if (k.reachable) { try { k.model = kiosModel('vision', false); } catch (e) { /* none listed */ } try { k.fast_model = kiosModel('image', false); } catch (e) { /* none listed */ } }
   }
   var kok = cache.get('ok_KIOS'); if (kok) { try { var kj = JSON.parse(kok); k.last_ok = kj.ts; k.last_model = kj.model || ''; } catch (e) { /* ignore */ } }
-  k.sees = k.reachable ? !!k.model : null; // Wanshah 3 reads pictures when its gateway lists a model that does
+  k.sees = k.reachable && k.model ? sightVerdict('KIOS') : null; // the same picture test as the others
   out.providers.KIOS = k;
   cache.put(AI_STATUS_KEY, JSON.stringify(out), 300);
   return out;
