@@ -336,6 +336,7 @@ function doPost(e) {
   try {
     // Public actions, each rate-limited so the page cannot be used to run up
     // the model bill or flood an inbox.
+    if (a === 'chat' || a === 'ask') PUBLIC_CALL = true;   // visitors may use only half of Wanshah 3's daily backup calls
     if (a === 'chat') { if (!anonLlmAllow('chat', 30, 60, body)) return json({ ok: false, error: 'Busy, try again in a minute.' }); return json(chat(body)); }
     if (a === 'ask') { if (!anonLlmAllow('ask', 40, 60, body)) return json({ ok: false, error: 'Busy, try again in a minute.' }); return json(askReferences(body)); }
     if (a === 'feedback') { if (!rate('feedback', 120, 60)) return json({ ok: false, error: 'Busy, try again in a minute.' }); return json(feedbackAdd(body.id, body.v)); }
@@ -376,6 +377,7 @@ function doPost(e) {
     if (a === 'llm_test')     { needAdmin(); return json(llmTest(body)); }          // one real call, no Sheet write
     if (a === 'llm_config_save') { needAdmin(); return json(llmConfigSave(body)); } // validates first, locks only for the write
     if (a === 'llm')          { needIngest(); return json(llmProxy(body)); }
+    if (a === 'llm_backup')   { needIngest(); return json(llmBackup(body)); }                        // Wanshah 3, asked by the pipeline only when no text AI answers
     if (a === 'vision_read')  { needIngest(); return json(visionRead(body)); }                       // the pipeline reads a picture OCR could not (ingest token)
     if (a === 'img_config')   { needAdmin(); return json(kiosConfig(!!body.fresh)); }
     if (a === 'img_config_save') { needAdmin(); return json(kiosConfigSave(body)); }
@@ -1593,7 +1595,7 @@ function llmCfg() {
   var cache = CacheService.getScriptCache(), hit = cache.get('llm_cfg');
   if (hit) { try { return JSON.parse(hit); } catch (e) { /* read again */ } }
   var st = {}; try { st = readSettings(); } catch (e) { /* Sheet busy: automatic */ }
-  var cfg = { mode: 'auto', strict: false, model: {}, fast: {} };
+  var cfg = { mode: 'auto', strict: false, backup: String(st.llm_backup) !== 'false', model: {}, fast: {} };
   var m = String(st.llm_mode || 'auto').trim().toUpperCase();
   if (PROVIDERS[m]) cfg.mode = m;
   cfg.strict = cfg.mode !== 'auto' && String(st.llm_strict) === 'true';
@@ -1733,8 +1735,51 @@ function complete(messages, opts) {
       return r;
     } catch (e) { recordSpeed(order[i], Date.now() - t0, false); errs.push(order[i] + ': ' + String(e.message || e).slice(0, 200)); }
   }
+  // Last resort: Wanshah 3 answers text when neither text AI could (Wan, 22 Dec 2026: "Use Wanshah 3 as backup").
+  // Not when Admin pinned one AI with "only this one": that choice means nobody else.
+  if (order.length > 1) {
+    try {
+      var k = kiosBackup(messages, opts);
+      if (opts && opts.json) k.json = parseJson(k.text);
+      k.fallback_from = first; k.first_error = errs[0];
+      return k;
+    } catch (e) { errs.push('KIOS: ' + String(e.message || e).slice(0, 200)); }
+  }
   throw new Error('both providers failed: ' + errs.join(' | '));
 }
+
+// ---- Wanshah 3 as the text backup ----
+// It is the image expert (rule 37) and stays out of the rotation, the speed tally and the pickers. It is asked for
+// text only when no text AI answers, at most KIOS_TEXT_DAILY times a day (Script Property, 200 when not set) so an
+// outage cannot empty its credit, half of that for visitors' questions. Admin -> AI model can switch it off.
+var PUBLIC_CALL = false;
+function backupState() {
+  var day = Utilities.formatDate(new Date(), 'Asia/Kuala_Lumpur', 'yyyy-MM-dd'), s = {}, max = parseInt(props().getProperty('KIOS_TEXT_DAILY') || '200', 10);
+  try { s = JSON.parse(props().getProperty('kios_text_day') || '{}'); } catch (e) { s = {}; }
+  if (s.day !== day) s = { day: day, n: 0 };
+  return { day: day, n: s.n || 0, max: isNaN(max) ? 200 : max, on: llmCfg().backup !== false && !!kiosKey() };
+}
+function kiosBackup(messages, opts) {
+  var b = backupState(), o = opts || {};
+  if (!b.on) throw new Error('backup is off');
+  if (b.n >= (PUBLIC_CALL ? Math.floor(b.max / 2) : b.max)) throw new Error('backup daily limit reached (' + b.max + ')');
+  props().setProperty('kios_text_day', JSON.stringify({ day: b.day, n: b.n + 1 }));
+  var model = kiosModel('vision', false);
+  var ask = function (json) {
+    var p = { model: model, messages: messages, temperature: o.temperature || 0.2, max_tokens: o.exact ? o.max_tokens : Math.max(o.max_tokens || 0, 2000) };
+    if (json) p.response_format = { type: 'json_object' };
+    return kiosFetch('/chat/completions', { method: 'post', contentType: 'application/json', payload: JSON.stringify(p) });
+  };
+  var r = ask(!!o.json);
+  if (r.getResponseCode() === 400 && o.json) r = ask(false);   // a gateway that does not know response_format
+  if (r.getResponseCode() >= 300) throw new Error('KIOS HTTP ' + r.getResponseCode() + ': ' + r.getContentText().slice(0, 200));
+  var c = (JSON.parse(r.getContentText()).choices || [])[0] || {}, text = (c.message && c.message.content) || '';
+  if (!text) throw new Error('KIOS empty completion');
+  if (o.whole && c.finish_reason === 'length') throw new Error('KIOS reply cut off');
+  markProvider('KIOS', model);
+  return { text: text, provider: 'KIOS', model: model, finish: c.finish_reason || '' };
+}
+function llmBackup(b) { var r = kiosBackup(b.messages || [], b.opts || {}); return { ok: true, text: r.text, provider: r.provider, model: r.model }; }
 
 function parseJson(text) {
   var t = String(text || '').replace(/<think>[\s\S]*?<\/think>/g, '').trim();
@@ -1771,7 +1816,8 @@ function llmFail(e) {
 function llmConfigGet() {
   var cfg = llmCfg(), keys = {};
   Object.keys(PROVIDERS).forEach(function (n) { keys[n] = !!props().getProperty(PROVIDERS[n].keyProp); });
-  return { ok: true, mode: cfg.mode, strict: cfg.strict, model: cfg.model, fast: cfg.fast, keys: keys };
+  var bk = backupState();
+  return { ok: true, mode: cfg.mode, strict: cfg.strict, backup: cfg.backup !== false && !!kiosKey(), backup_key: !!kiosKey(), backup_used: bk.n, backup_max: bk.max, model: cfg.model, fast: cfg.fast, keys: keys };
 }
 
 // What each gateway offers right now, for the pickers, and what automatic
@@ -1789,6 +1835,7 @@ function llmModels(fresh) {
         s.auto_main = pickMain(ids, []) || ''; s.auto_fast = pickFast(ids) || s.auto_main;
       } catch (e) { var f = llmFail(e); s.error = String(e.message || e).slice(0, 160); s.code = f.code; s.why = f.why; }
     } else { s.code = 'NO KEY'; s.why = 'key'; }
+    s.answers = (talkState(n) || {}).ok;   // listing its models is not answering
     out.providers[n] = s;
   });
   try { cache.put('llm_models', JSON.stringify(out), 300); } catch (e) { /* too large */ }
@@ -1800,6 +1847,7 @@ function llmConfigSave(b) {
   if (mode !== 'auto' && !PROVIDERS[mode]) throw new Error('Choose Automatic, Wanshah 1 or Wanshah 2.');
   if (mode !== 'auto' && !props().getProperty(PROVIDERS[mode].keyProp)) throw new Error(mode + ' has no API key in Script Properties, so it cannot be chosen yet.');
   var vals = { llm_mode: mode, llm_strict: mode !== 'auto' && b.strict ? 'true' : 'false' };
+  if (b.backup === true || b.backup === false) vals.llm_backup = String(b.backup);   // an older page does not send it: unchanged
   Object.keys(PROVIDERS).forEach(function (n) {
     var m = cleanModel(b.model && b.model[n]), f = cleanModel(b.fast && b.fast[n]), ids = null;
     if (m || f) { try { ids = listIds(n); } catch (e) { ids = null; } } // gateway unreachable: save as typed
@@ -2433,6 +2481,7 @@ function dailyDigest() {
     lines.push((s.ok ? 'ok ' : '!! ') + AI_NAME[n] + ': ' + (s.ok ? 'answers' : 'does not answer (' + (s.why === 'quota' ? 'no quota left' : s.code) + ')') + ', since ' + age(s.since));
     if (!s.ok) warn.push(AI_NAME[n] + (s.why === 'quota' ? ' has no quota left' : ' does not answer'));
   });
+  var bk = backupState(); if (bk.n) lines.push('Wanshah 3 answered as the text backup ' + bk.n + ' times today (limit ' + bk.max + ')');
   var runs = readTab('Runs').filter(function (r) { return now - Date.parse(r.ts) < day; });
   var failed = runs.filter(function (r) { return String(r.ok) !== 'true' && r.ok !== true; });
   lines.push('', 'Pipeline, last 24 h: ' + runs.length + ' phases, ' + failed.length + ' failed' + (failed.length ? ' (' + failed.slice(-3).map(function (r) { return r.job + ': ' + String(r.error).slice(0, 80); }).join(' | ') + ')' : ''));
@@ -2533,13 +2582,16 @@ function talkFields(n) { var s = talkState(n); return s ? { answers: s.ok, probl
 // Mailed once when it starts and once when it ends (tickWatch). No quota or a refused key is reported on the second
 // check in a row (10 minutes); a busy or faulty gateway on the third in a row, because it often comes back alone.
 function talkProblems() {
+  var bk = backupState(), k3 = talkState('KIOS');
+  var neither = bk.on && (!k3 || k3.ok) ? 'NEITHER text AI answers now. Wanshah 3 answers text as the backup, at most ' + bk.max + ' times a day (' + bk.n + ' used today); this uses KIOS credit until one of the two is back.'
+    : 'NEITHER text AI answers now: new messages wait unread, news stops and the Assistant cannot reply. Nothing is lost; everything is read when one of them answers.';
   var out = {}, text = ['AFIQ', 'MIRELD'], dead = text.filter(function (n) { var s = talkState(n); return !props().getProperty(PROVIDERS[n].keyProp) || (s && !s.ok); });
   ['AFIQ', 'MIRELD', 'KIOS'].forEach(function (n) {
     var s = talkState(n); if (!s || s.ok || !(n === 'KIOS' ? kiosKey() : props().getProperty(PROVIDERS[n].keyProp))) return;
     if (s.fails < (s.why === 'quota' || s.why === 'auth' ? 2 : 3)) return;
     var why = { quota: 'has no quota left on its gateway. Top it up there.', auth: 'refuses the API key. Check the key in Script Properties.', busy: 'answers "too many requests" to every question.', server: 'does not answer: its gateway has a fault.', nomodel: 'offers no model for this job.' }[s.why] || 'refuses every question.';
     out[n] = AI_NAME[n] + ' ' + why + ' (' + s.code + ', since ' + s.since.slice(0, 16).replace('T', ' ') + ' UTC). ' + (n === 'KIOS' ? 'Pictures are read by another AI or by OCR meanwhile.'
-      : dead.length === 2 ? 'NEITHER text AI answers now: new messages wait unread, news stops and the Assistant cannot reply. Nothing is lost; everything is read when one of them answers.' : 'The other text AI does all the work meanwhile.');
+      : dead.length === 2 ? neither : 'The other text AI does all the work meanwhile.');
   });
   return out;
 }

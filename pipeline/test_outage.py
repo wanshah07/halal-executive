@@ -62,6 +62,7 @@ class OutageTest(unittest.TestCase):
         lr._post = post
 
     def run_it(self):
+        lr._down_at, lr._backup_off = 0.0, False      # each run is a new process
         return pr.run(["whatsapp"], 100, False)
 
     def status(self):
@@ -110,6 +111,75 @@ class OutageTest(unittest.TestCase):
         self.ai(fn)
         self.assertEqual(self.run_it(), 0)
         self.assertEqual(self.status(), {"skipped": 25})
+
+
+class BackupTest(OutageTest):
+    """Wanshah 3 answers text through Code.gs, and only when no text AI answers."""
+    def setUp(self):
+        super().setUp()
+        self.keep[(lr.requests, "post")] = lr.requests.post
+        lr._cfg = {"mode": "auto", "strict": False, "model": {}, "fast": {}, "backup": True}
+        self.k3, self.reply = [], {"ok": True, "text": json.dumps(EMPTY), "provider": "KIOS", "model": "gpt-6-sol"}
+
+        def post(url, data=None, **k):
+            b = json.loads(data)
+            self.k3.append(b)
+            r = self.reply(b) if callable(self.reply) else self.reply
+            return Resp(200, json.dumps(r))
+        lr.requests.post = post
+
+    # The inherited outage tests describe a hub without the backup.
+    test_ten_runs_of_outage_lose_nothing_and_then_everything_is_read = None
+    test_messages_lost_to_an_earlier_outage_come_back = None
+
+    def test_both_down_wanshah_3_reads_everything(self):
+        self.ai(lambda t: QUOTA)
+        self.assertEqual(self.run_it(), 0)
+        self.assertEqual(self.status(), {"skipped": 25})
+        self.assertEqual({b["action"] for b in self.k3}, {"llm_backup"})
+        self.assertIn("KIOS", str(self.logs[-1]))
+
+    def test_never_asked_while_a_text_ai_answers(self):
+        self.ai(lambda t: Resp(500, "boom") if "soalan halal 7\"" in t else GOOD)   # one bad message, AIs fine
+        for _ in range(3):
+            self.run_it()
+        self.assertEqual(self.k3, [])
+        self.assertEqual(self.status(), {"skipped": 24, "error": 1})
+
+    def test_limit_reached_messages_wait_and_it_is_not_asked_again(self):
+        self.ai(lambda t: QUOTA)
+        self.reply = {"ok": False, "error": "backup daily limit reached (200)"}
+        self.assertEqual(self.run_it(), 1)
+        self.assertEqual((self.status(), len(self.k3)), ({"new": 25}, 1))
+
+    def test_older_codegs_or_switched_off(self):
+        self.ai(lambda t: QUOTA)
+        self.reply = {"ok": False, "error": "unknown action llm_backup"}
+        self.run_it()
+        self.assertEqual(self.status(), {"new": 25})
+        self.k3.clear()
+        for cfg in ({"backup": False}, {"mode": "AFIQ", "strict": True, "backup": True}, {}):
+            lr._cfg = cfg
+            self.run_it()
+        self.assertEqual((self.k3, self.status()), ([], {"new": 25}))
+
+    def test_a_message_the_backup_cannot_read_costs_a_try(self):
+        self.ai(lambda t: QUOTA)
+        self.reply = lambda b: {"ok": False, "error": "KIOS HTTP 500: x"} if "soalan halal 7\"" in b["messages"][-1]["content"] else {"ok": True, "text": json.dumps(EMPTY), "model": "m"}
+        self.run_it()
+        self.assertEqual((self.raw["R7"]["status"], self.raw["R7"]["notes"][:5]), ("new", "try 1"))
+        self.assertEqual(self.status(), {"skipped": 24, "new": 1})
+
+    def test_the_text_ais_are_tried_again_after_five_minutes(self):
+        self.ai(lambda t: QUOTA)
+        lr._down_at, lr._backup_off = 0.0, False
+        self.assertEqual(lr.complete_json([{"role": "user", "content": "x"}])["provider"], "KIOS")
+        n = self.calls
+        lr.complete_json([{"role": "user", "content": "x"}])
+        self.assertEqual(self.calls, n, "not hammered while known to be down")
+        lr._down_at -= lr.DOWN_FOR + 1
+        self.ai(lambda t: GOOD)
+        self.assertIn(lr.complete_json([{"role": "user", "content": "x"}])["provider"], ("AFIQ", "MIRELD"))
 
 
 class LastDayTest(unittest.TestCase):

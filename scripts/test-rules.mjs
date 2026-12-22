@@ -57,4 +57,25 @@ assert.equal(mails.length, 1); assert.match(mails[0].body, /Wanshah 2 \(MIRELD\)
 tick({ MIRELD: quota, AFIQ: busy, KIOS: ok }); assert.equal(mails.length, 1, 'mailed once; a busy gateway waits for a third check')
 tick({ MIRELD: quota, AFIQ: busy, KIOS: ok }); assert.equal(mails.length, 2); assert.match(mails[1].body, /Wanshah 1 \(AFIQ\) answers "too many requests"/)
 tick({ MIRELD: ok, AFIQ: ok, KIOS: ok }); assert.equal(mails.length, 3); assert.match(mails[2].body, /FIXED: Wanshah 1 \(AFIQ\)[\s\S]*FIXED: Wanshah 2 \(MIRELD\)/)
-console.log(`rules ok: ${cases.length} event cases in Code.gs and the page, AI check and its mails`)
+
+// ---- Wanshah 3 as the text backup ----
+const said = (x) => [200, { choices: [{ message: { content: x }, finish_reason: 'stop' }] }], ask = [{ role: 'user', content: 'soalan' }]
+const count = (f) => { asked.length = 0; const r = f(); return [r, asked.join(',')] }
+reply = { MIRELD: quota, AFIQ: said('from AFIQ'), KIOS: said('from KIOS') }
+assert.equal(ctx.complete(ask).text, 'from AFIQ', 'one text AI is enough')
+let [r, who] = count(() => ctx.complete(ask)); assert.ok(!who.includes('KIOS'), 'Wanshah 3 is not asked while a text AI answers')
+reply = { MIRELD: quota, AFIQ: busy, KIOS: said('{"a":1}') }
+r = ctx.complete(ask, { json: true }); assert.deepEqual([r.provider, r.json.a], ['KIOS', 1])
+assert.equal(ctx.backupState().n, 1)
+ctx.readSettings = () => ({ llm_backup: 'false' }); assert.throws(() => ctx.complete(ask), /backup is off/)
+ctx.readSettings = () => ({ llm_mode: 'AFIQ', llm_strict: 'true' }); assert.throws(() => ctx.complete(ask), /both providers failed: AFIQ[^|]*$/, '"only this one" means nobody else')
+ctx.readSettings = () => ({})
+store.KIOS_TEXT_DAILY = '4'
+ctx.PUBLIC_CALL = true; ctx.complete(ask); assert.throws(() => ctx.complete(ask), /daily limit/, 'visitors get half'); ctx.PUBLIC_CALL = false
+ctx.complete(ask); assert.equal(ctx.llmBackup({ messages: ask, opts: { max_tokens: 16, exact: true } }).provider, 'KIOS'); assert.throws(() => ctx.complete(ask), /daily limit/)
+assert.deepEqual([ctx.llmConfigGet().backup, ctx.llmConfigGet().backup_used, ctx.llmConfigGet().backup_max], [true, 4, 4])
+store.kios_text_day = JSON.stringify({ day: '2026-01-01', n: 99 }); assert.equal(ctx.backupState().n, 0, 'a new day starts from zero')
+mails.length = 0
+for (let i = 0; i < 3; i++) tick({ MIRELD: quota, AFIQ: busy, KIOS: ok })
+assert.match(mails.map((m) => m.body).join('\n'), /Wanshah 3 answers text as the backup, at most 4 times/)
+console.log(`rules ok: ${cases.length} event cases in Code.gs and the page, AI check and its mails, Wanshah 3 backup`)

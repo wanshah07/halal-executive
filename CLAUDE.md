@@ -18,7 +18,7 @@
    stay as the fallback; a withdrawn model falls back to auto rather than
    breaking the site. Never add another provider without Wan (Wan added Wanshah 3,
    KIOS, as the image expert on 19 Oct 2026: rule 37; it is not part of this
-   rotation), never mark a Raw row processed when every allowed provider failed.
+   rotation and answers text only as the last resort, rule 66), never mark a Raw row processed when every allowed provider failed.
 3. **Nothing private is published.** `Raw` never reaches the page. Names,
    phone numbers, member company names and case details stay out of FAQ,
    Documents titles, Events and News. A fact the messages left unstated is
@@ -853,3 +853,10 @@
     no month name); else the start day. This replaces "whatever its end date says" of 25 Oct 2026; a one-day event still goes right after its day. The same rule lives in Code.gs,
     `src/lib/util.js` and `process_raw.py` (`event_last_day`): change all three and `pipeline/event_day_cases.json`, which tests all three. Cards show "14 Dec 2026 – 16 Dec 2026".
     The group prompt now asks for `date_end`; it never did before. CI (`check.yml`) runs `scripts/test-rules.mjs` and all pipeline tests.
+66. **Wanshah 3 answers text when neither text AI does** (Wan, 22 Dec 2026: "Use Wanshah 3 as backup"; that evening MIRELD had no quota and all 15 AFIQ models tried
+    answered 429, while KIOS answered). It stays the image expert: outside the rotation, the speed tally and the pickers. Site: `complete()` in Code.gs asks `kiosBackup` after both
+    failed. Pipeline: `llm_router.complete` waits 20 s, makes sure no text AI answers a tiny question, then posts `llm_backup` ONCE (never through `he_api.post`, which repeats a
+    call that costs credit); the text AIs are tried again after 5 minutes. A text only one AI chokes on never goes to the backup. Limits: 200 calls a day (Script Property
+    `KIOS_TEXT_DAILY`), half of it for visitors (`PUBLIC_CALL`), counted in `kios_text_day`; Admin -> AI model has the switch (Settings `llm_backup`, on unless 'false'), and
+    "only this one" also means no backup. With the limit reached, the switch off or an older Code.gs, messages simply wait (rule 65). The watchdog mail and the daily report say when it is
+    in use. Tests: `scripts/test-rules.mjs`, `BackupTest` in `pipeline/test_outage.py`.

@@ -48,9 +48,9 @@ class LLMError(RuntimeError):
     """`status` = the HTTP status a gateway refused with (0 when it was something else). `outage` = every
     allowed provider refused for a reason of its own (no quota, rate limit, bad key), so the message that
     was sent is not to blame."""
-    def __init__(self, msg, status=0, outage=False):
+    def __init__(self, msg, status=0, outage=False, why=""):
         super().__init__(msg)
-        self.status, self.outage = status, outage
+        self.status, self.outage, self.why = status, outage, why   # why: diagnose()'s verdict, when already known
 
 
 REFUSED = (401, 402, 403, 429)   # the account, not the message
@@ -67,7 +67,7 @@ def admin_cfg():
         try:
             import he_api
             r = he_api.post("llm_config")
-            _cfg = {"mode": r.get("mode") or "auto", "strict": bool(r.get("strict")), "model": r.get("model") or {}, "fast": r.get("fast") or {}}
+            _cfg = {"mode": r.get("mode") or "auto", "strict": bool(r.get("strict")), "model": r.get("model") or {}, "fast": r.get("fast") or {}, "backup": bool(r.get("backup"))}
         except Exception as e:  # noqa: BLE001
             print(f"[router] Admin choice not read ({str(e)[:120]}); automatic")
             _cfg = {}
@@ -259,7 +259,76 @@ def parse_json(text):
         return json.loads(t[s:e + 1])
 
 
+# ---- Wanshah 3, the last resort (Wan, 22 Dec 2026: "Use Wanshah 3 as backup") ----
+# KIOS is the image expert and never part of the rotation (rule 37). When NO text AI answers even a tiny question it
+# answers instead, through Code.gs (its key lives only there), which counts the calls and stops at the daily limit.
+DOWN_FOR = 300                       # seconds before the two text AIs are tried again
+_down_at, _backup_off = 0.0, False
+NO_BACKUP = re.compile(r"backup is off|backup daily limit|unknown action|KIOS_API_KEY|HTTP (401|402|403|429)|unauthorised", re.I)
+
+
+def _backup(messages, json_mode=False, max_tokens=2000, temperature=0.2, exact=False, **_):
+    global _backup_off
+    cfg = admin_cfg()
+    if _backup_off or not cfg.get("backup") or (cfg.get("strict") and cfg.get("mode") in PROVIDERS):
+        raise LLMError("KIOS: no backup", outage=True)
+    import he_api
+    body = {"action": "llm_backup", "token": he_api.TOKEN, "messages": messages, "opts": {"json": json_mode, "max_tokens": max_tokens, "temperature": temperature, "exact": exact}}
+    try:   # one attempt: he_api.post would repeat a call that costs credit
+        r = requests.post(he_api.API, data=json.dumps(body).encode("utf-8"), headers={"Content-Type": "text/plain;charset=utf-8"}, timeout=170)
+        j = r.json()
+    except (requests.RequestException, ValueError) as e:
+        raise LLMError(f"KIOS: {type(e).__name__}")
+    if not isinstance(j, dict) or not j.get("ok"):
+        msg = str((j or {}).get("error") if isinstance(j, dict) else j)[:200]
+        gone = bool(NO_BACKUP.search(msg))
+        _backup_off = _backup_off or gone
+        raise LLMError(f"KIOS: {msg}", outage=gone)
+    out = {"text": j["text"], "provider": "KIOS", "model": j.get("model", "")}
+    if json_mode:
+        out["json"] = parse_json(out["text"])
+    print(f"[router] Wanshah 3 (KIOS {out['model']}) answered as backup")
+    return out
+
+
+def _backup_alive():
+    try:
+        _backup([{"role": "user", "content": "Reply with the word OK."}], max_tokens=16, exact=True)
+        return True
+    except LLMError as e:
+        return "empty completion" in str(e)
+
+
 def complete(messages, json_mode=False, **kw):
+    """The two text AIs; Wanshah 3 only when neither of them answers anything."""
+    global _down_at
+    if time.time() - _down_at > DOWN_FOR:
+        try:
+            return _complete_main(messages, json_mode, **kw)
+        except LLMError as e:
+            err = e
+        if err.outage:
+            time.sleep(BUSY_WAIT)            # refused: often only for a moment
+        if alive():
+            if not err.outage:
+                err.why = "message"          # an AI answers, just not this text: another AI is not the cure
+                raise err
+            try:
+                return _complete_main(messages, json_mode, **kw)
+            except LLMError as e:
+                e.why = "busy" if e.outage else "message"
+                raise
+        _down_at = time.time()
+    else:
+        err = LLMError("all providers failed: no text AI answered a moment ago", outage=True)
+    try:
+        return _backup(messages, json_mode, **kw)
+    except (LLMError, ValueError) as be:
+        dead = getattr(be, "outage", False) or not _backup_alive()
+        raise LLMError(f"{err} | {be}", outage=dead, why="outage" if dead else "message")
+
+
+def _complete_main(messages, json_mode=False, **kw):
     """Alternate providers; fall back to the other on any error, including a
     reply that cannot be read as JSON when JSON was asked for."""
     avail = available()
@@ -297,7 +366,7 @@ def complete(messages, json_mode=False, **kw):
 
 
 def alive():
-    """Can any allowed AI answer a tiny question right now? A gateway that lists its models can still refuse
+    """Can any allowed text AI answer a tiny question right now? A gateway that lists its models can still refuse
     every question (MIRELD had no quota from 7 Dec 2026 while its /models said 200)."""
     cfg, avail = admin_cfg(), available()
     if cfg.get("strict") and cfg.get("mode") in avail:
@@ -320,6 +389,8 @@ BUSY_WAIT = 20
 def diagnose(err):
     """Why a call failed: "message" (an AI answers, so this text is the trouble), "busy" (refused, and answering
     again after a short wait) or "outage" (no AI answers). Only "message" may cost a message one of its tries."""
+    if getattr(err, "why", ""):
+        return err.why
     if getattr(err, "outage", False):
         time.sleep(BUSY_WAIT)
         return "busy" if alive() else "outage"

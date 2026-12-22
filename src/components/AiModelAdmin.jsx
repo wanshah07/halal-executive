@@ -12,7 +12,7 @@ const ORDER = ['AFIQ', 'MIRELD']
 const FIELDS = [['model', 'ai_main_model'], ['fast', 'ai_fast_model']]
 const SEES = 'vision' // third test per AI: can it read a picture?
 const fill = (s, o) => Object.keys(o).reduce((a, k) => a.replace('{' + k + '}', o[k]), s)
-const draftOf = (r) => ({ mode: r.mode || 'auto', strict: !!r.strict, model: { AFIQ: '', MIRELD: '', ...(r.model || {}) }, fast: { AFIQ: '', MIRELD: '', ...(r.fast || {}) }, keys: r.keys || {} })
+const draftOf = (r) => ({ mode: r.mode || 'auto', strict: !!r.strict, backup: !!r.backup, backup_key: r.backup_key, backup_used: r.backup_used, backup_max: r.backup_max, model: { AFIQ: '', MIRELD: '', ...(r.model || {}) }, fast: { AFIQ: '', MIRELD: '', ...(r.fast || {}) }, keys: r.keys || {} })
 
 export default function AiModelAdmin({ lang, embedded = false }) {
   const [cfg, setCfg] = useState(null)
@@ -38,7 +38,7 @@ export default function AiModelAdmin({ lang, embedded = false }) {
   async function save() {
     setBusy(true); setMsg('')
     try {
-      const r = await adminPost('llm_config_save', { mode: cfg.mode, strict: cfg.strict, model: cfg.model, fast: cfg.fast })
+      const r = await adminPost('llm_config_save', { mode: cfg.mode, strict: cfg.strict, ...(cfg.backup_key ? { backup: cfg.backup } : {}), model: cfg.model, fast: cfg.fast })
       const c = draftOf(r); setCfg(c); setTests({}); setMsg(t(lang, 'ai_verify'))
       // Prove what was just saved: every AI that can now be asked, main and quick model.
       const who = c.mode === 'auto' ? ORDER.filter((n) => c.keys[n]) : [c.mode]
@@ -95,9 +95,13 @@ export default function AiModelAdmin({ lang, embedded = false }) {
           </label>
           <button type="button" className="btn-brand" disabled={busy} onClick={save}>{busy ? '…' : t(lang, 'ai_save')}</button>
         </div>
+        {cfg.backup_key && <label className="flex items-start gap-2 text-sm">
+          <input type="checkbox" className="mt-1" checked={cfg.backup} disabled={cfg.mode !== 'auto' && cfg.strict} onChange={(e) => setCfg({ ...cfg, backup: e.target.checked })} />
+          <span>{t(lang, 'ai_backup')} <span className="text-ink-400">{fill(t(lang, 'ai_backup_used'), { n: cfg.backup_used, m: cfg.backup_max })}</span></span>
+        </label>}
         <div className="flex flex-wrap gap-2 text-xs">
           {ORDER.map((n) => { const p = models && models.providers && models.providers[n]; return (
-            <span key={n} className={`chip ${!cfg.keys[n] || (p && !p.reachable) ? 'bg-red-100 text-red-700' : 'bg-brand-100 text-brand-700'}`}><span aria-hidden="true">●</span>&nbsp;{NAMES[n]} · {!cfg.keys[n] ? 'NO KEY' : p ? (p.reachable ? `${t(lang, 'ai_active')} · HTTP ${p.code || 200}` : `${t(lang, 'ai_inactive')} · ${p.code || 'ERROR'}`) : '…'}</span>) })}
+            <span key={n} className={`chip ${!cfg.keys[n] || (p && (!p.reachable || p.answers === false)) ? 'bg-red-100 text-red-700' : 'bg-brand-100 text-brand-700'}`}><span aria-hidden="true">●</span>&nbsp;{NAMES[n]} · {!cfg.keys[n] ? 'NO KEY' : p ? (p.reachable && p.answers === false ? `${t(lang, 'ai_inactive')} · ${t(lang, 'talk_other')}` : p.reachable ? `${t(lang, 'ai_active')} · HTTP ${p.code || 200}` : `${t(lang, 'ai_inactive')} · ${p.code || 'ERROR'}`) : '…'}</span>) })}
           {msg && <span className="text-sm text-ink-600">{msg}</span>}
         </div>
         <details className="rounded-lg border border-line p-3">
