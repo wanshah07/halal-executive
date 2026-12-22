@@ -22,7 +22,9 @@ permissions: { contents: read, actions: write }  # actions: start the uploads la
 # is read and filed in minutes instead of waiting behind a 45-minute backlog
 # run. Only the files lane runs drive_organiser, so two runs never file the
 # same document.
-concurrency: { group: "${{ inputs.job == 'reread_backup' && 'repair' || (inputs.job == 'uploads' || inputs.job == 'organise' || inputs.job == 'bench') && 'files' || 'pipeline' }}", cancel-in-progress: false }
+# News has its own lane: GitHub keeps one waiting run per group, and on 22 Dec 2026 the waiting news run was
+# cancelled when the reference review queued behind the same long message run. It writes only the News tab.
+concurrency: { group: "${{ inputs.job == 'reread_backup' && 'repair' || inputs.job == 'news' && 'news' || (inputs.job == 'uploads' || inputs.job == 'organise' || inputs.job == 'bench') && 'files' || 'pipeline' }}", cancel-in-progress: false }
 jobs:
   run:
     runs-on: ubuntu-latest
