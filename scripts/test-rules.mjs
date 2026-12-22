@@ -20,7 +20,7 @@ const ctx = {
   UrlFetchApp: { fetch: (url, o) => {
     const n = /mireld/.test(url) ? 'MIRELD' : /kios/.test(url) ? 'KIOS' : 'AFIQ'
     if (/\/models$/.test(url)) return res(200, { data: models })
-    asked.push(n); sent = JSON.parse(o.payload); return res(...reply[n])
+    sent = JSON.parse(o.payload); asked.push(n); return res(...reply[n])
   } },
 }
 vm.createContext(ctx)
@@ -101,4 +101,18 @@ reply.KIOS = said('Kuala Lumpur'); assert.equal(ctx.kiosTest({ kind: 'text' }).w
 reply.AFIQ = said('Kuala Lumpur'); assert.equal(ctx.llmTest({ provider: 'AFIQ', model: 'glm-5.3' }).why, 'norules')
 reply.AFIQ = said('{"fruit":"MANGGIS"}'); assert.equal(ctx.llmTest({ provider: 'AFIQ', model: 'glm-5.3' }).works, true)
 assert.equal(ctx.llmFail(new Error('KIOS HTTP 400: Model agnes-3.0-flash is a chat model. Use /v1/chat/completions')).why, 'nomodel')
-console.log(`rules ok: ${cases.length} event cases in Code.gs and the page, AI check and its mails, Wanshah 3 backup, new key and model tests`)
+
+// ---- A gateway that throws the system message away: the rules go into the question ----
+let lose = true
+const hear = (m) => m.filter((x) => !lose || x.role !== 'system').map((x) => (typeof x.content === 'string' ? x.content : JSON.stringify(x.content))).join('\n')
+reply = new Proxy({}, { get: () => { const h = hear(sent.messages); return said(/MANGGIS/.test(h) ? '{"fruit":"MANGGIS"}' : /RULES HERE/.test(h) ? 'by the rules' : 'as I like') } })
+store.rules_seen = '{}'
+const job = [{ role: 'system', content: 'RULES HERE' }, { role: 'user', content: 'soalan' }]
+assert.equal(ctx.complete(job).text, 'by the rules'); assert.deepEqual(sent.messages.map((m) => m.role), ['user'])
+asked.length = 0; ctx.callProvider('AFIQ', job, {}); ctx.callProvider('AFIQ', job, {}); assert.ok(asked.length <= 4, 'the verdict is remembered')
+assert.equal(ctx.kiosBackup(job, {}).text, 'by the rules')
+assert.equal(ctx.kiosVision({ system: 'RULES HERE', prompt: 'p', url: 'data:x' }).text, 'by the rules'); assert.equal(sent.messages[0].content.length, 3)
+assert.equal(ctx.kiosTest({ kind: 'text' }).works, true); assert.equal(ctx.llmTest({ provider: 'AFIQ', model: 'glm-5.3' }).works, true)
+lose = false; store.rules_seen = '{}'
+assert.equal(ctx.complete(job).text, 'by the rules'); asked.length = 0; ctx.complete(job); assert.equal(sent.messages[0].role, 'system', 'a model that sees its rules is sent nothing different')
+console.log(`rules ok: ${cases.length} event cases in Code.gs and the page, AI check and its mails, Wanshah 3 backup, new key and model tests, lost rules`)

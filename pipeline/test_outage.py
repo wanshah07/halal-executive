@@ -63,6 +63,7 @@ class OutageTest(unittest.TestCase):
 
     def run_it(self):
         lr._down_at, lr._backup_off = 0.0, False      # each run is a new process
+        lr._rules = {}
         return pr.run(["whatsapp"], 100, False)
 
     def status(self):
@@ -212,6 +213,41 @@ class WrongFormTest(BackupTest):
         for _ in range(3):
             self.run_it()
         self.assertEqual(self.status(), {"skipped": 24, "error": 1})
+
+
+class LostRulesTest(OutageTest):
+    """A gateway that throws the system message away: the rules go into the question (22 Dec 2026)."""
+    test_ten_runs_of_outage_lose_nothing_and_then_everything_is_read = None
+    test_messages_lost_to_an_earlier_outage_come_back = None
+
+    def gateway(self, sees_system):
+        self.sent = []
+
+        def post(p, key, model, messages, *a):
+            self.sent.append(messages)
+            seen = "\n".join(str(m["content"]) for m in messages if sees_system or m["role"] != "system")
+            say = '{"fruit":"MANGGIS"}' if "MANGGIS" in seen else json.dumps(EMPTY) if "Return JSON only" in seen else '{"replies": []}'
+            return Resp(200, json.dumps({"choices": [{"message": {"content": say}}]}))
+        lr._post = post
+
+    def test_rules_lost_then_put_into_the_question(self):
+        self.gateway(False)
+        self.assertEqual(self.run_it(), 0)
+        self.assertEqual(self.status(), {"skipped": 25})
+        self.assertEqual([m["role"] for m in self.sent[-1]], ["user"])
+        self.assertIn("END OF INSTRUCTIONS", self.sent[-1][0]["content"])
+
+    def test_a_model_that_sees_them_is_sent_nothing_different(self):
+        self.gateway(True)
+        self.assertEqual(self.run_it(), 0)
+        self.assertTrue(all(m[0]["role"] == "system" for m in self.sent))
+        n = len(self.sent)
+        lr.complete_json([{"role": "system", "content": "Return JSON only"}, {"role": "user", "content": "x"}])
+        self.assertLessEqual(len(self.sent) - n, 3)
+
+    def test_fold_keeps_a_picture(self):
+        m = lr.fold([{"role": "system", "content": "R"}, {"role": "user", "content": [{"type": "image_url"}]}])
+        self.assertEqual([x["type"] for x in m[0]["content"]], ["text", "image_url"])
 
 
 class LastDayTest(unittest.TestCase):
