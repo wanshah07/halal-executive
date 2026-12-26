@@ -21,13 +21,13 @@ import sys
 import time
 
 import he_api
+import links
 import llm_router
 import qr_links
 from prompts import SYSTEM, VACANCY_READ
 
-# An answer that carries a link or a phone number is never published without
-# review: group messages can be wrong or planted.
-RISKY = re.compile(r"(https?://|www\.|\+?6?01\d[\s-]?\d{3,4}[\s-]?\d{4}|wa\.me)", re.I)
+# Group messages can be wrong or planted. An item with a link on a site nobody has vouched for waits as a draft
+# (links.py), and a group message never changes the words of an answer that is already published.
 # FAQ answers publish by themselves (Wan, 23 Oct 2026: "auto publish without any
 # [SAHKAN] or blocker, you must find the sources accurately"). A phone number or
 # WhatsApp link is taken out of the answer rather than holding it back (rule 3);
@@ -63,6 +63,7 @@ ADMIN_CERT = "Admin upload: this is a halal certificate"
 ADMIN_EVENT = "Admin upload: this is an event"
 ADMIN_VACANCY = "Admin upload: this is a job vacancy"
 VAC_TEXT = re.compile(r"\b(vacanc(y|ies)|jawatan kosong|kekosongan jawatan|we.?re hiring|hiring|now hiring|job opening|career opportunit|apply now|mohon segera|send (your )?(cv|resume)|hantar (cv|resume)|position available)\b", re.I)
+ANSWER_KEYS = ("answer_formal_en", "answer_formal_bm", "answer_layman_en", "answer_layman_bm")
 VAC_KEYS = ("title", "title_bm", "employer", "location", "state", "job_type", "salary", "requirements", "description", "apply_link", "apply_email", "apply_phone", "closing_date", "category")
 VISION_FILE = re.compile(r"^image/|application/pdf", re.I)
 
@@ -159,33 +160,39 @@ QR_FILE = re.compile(r"(^image/|application/pdf|presentationml|wordprocessingml)
 _qr_seen = {}
 
 
+def _file_qr(a):
+    """The links in the QR codes of one attachment, read once per run. The log is public, so the file is not named."""
+    fid = a.get("drive_file_id")
+    if not fid or not QR_FILE.search(str(a.get("mime") or "") + " " + str(a.get("name") or "")):
+        return []
+    if fid not in _qr_seen:
+        urls = []
+        try:
+            got = he_api.drive_get(fid, text=False, bytes_=True)
+            if got.get("b64") and int(got.get("size") or 0) <= 25_000_000:
+                urls = qr_links.links_from_bytes(base64.b64decode(got["b64"]), a.get("name", ""))
+        except (he_api.ApiError, ValueError) as e:
+            print(f"QR: a file was not read: {e}", file=sys.stderr)
+        _qr_seen[fid] = urls
+        if urls:
+            print(f"QR: a file holds {len(urls)} link(s)")
+    return _qr_seen[fid]
+
+
+def qr_links_of(mid, rows):
+    """Every QR link on the files of message `mid`: a poster can carry a second code beside the one that is used."""
+    r = next((x for x in rows if str(x["id"]) == str(mid)), None)
+    return [u for a in json.loads((r or {}).get("attachments") or "[]") for u in _file_qr(a)]
+
+
 def qr_link_for(mid, rows):
     """The registration link printed as a QR code on the poster of event
     message `mid`, or "". A model reading the poster's text never sees a QR
     code, so it is decoded from the file itself (qr_links.py): pictures, PDF
     pages and the pictures inside PowerPoint and Word files (Wan, 18 Oct 2026).
     Admin uploads and group posters both come through here."""
-    r = next((x for x in rows if str(x["id"]) == str(mid)), None)
-    if not r:
-        return ""
-    for a in json.loads(r.get("attachments") or "[]"):
-        fid = a.get("drive_file_id")
-        if not fid or not QR_FILE.search(str(a.get("mime") or "") + " " + str(a.get("name") or "")):
-            continue
-        if fid not in _qr_seen:
-            urls = []
-            try:
-                got = he_api.drive_get(fid, text=False, bytes_=True)
-                if got.get("b64") and int(got.get("size") or 0) <= 25_000_000:
-                    urls = qr_links.links_from_bytes(base64.b64decode(got["b64"]), a.get("name", ""))
-            except (he_api.ApiError, ValueError) as e:
-                print(f"QR: {a.get('name')} not read: {e}", file=sys.stderr)
-            _qr_seen[fid] = urls
-            if urls:
-                print(f"QR: {a.get('name')} holds {urls[0]}" + (f" (+{len(urls) - 1} more)" if len(urls) > 1 else ""))
-        if _qr_seen[fid]:
-            return _qr_seen[fid][0]
-    return ""
+    return next(iter(qr_links_of(mid, rows)), "")
+
 
 
 def _day(v):
@@ -451,6 +458,8 @@ def run(sources, max_batches, dry, minutes=20, attachments=None):
     ids = {"FAQ": Ids("FAQ", faq), "DOC": Ids("DOC", docs), "EV": Ids("EV", events), "GL": Ids("GL", gls), "VAC": Ids("VAC", vacs or [])}
     seen_files = {str(d.get("drive_file_id")) for d in docs if d.get("drive_file_id")}
     seen_hashes = {str(d.get("content_hash")) for d in docs if d.get("content_hash")}
+    known = links.known_hosts()
+    held = 0
     seen_events = list(events)   # hidden rows too: an event an admin hid, or a repeat hidden below, is not made again
     if not dry:
         try:
@@ -619,10 +628,23 @@ def run(sources, max_batches, dry, minutes=20, attachments=None):
             print(f"fallback: {out['fallback_from']} failed ({out['first_error'][:120]}), {provider} answered")
 
         def handle():
-            nonlocal faq, total
+            nonlocal faq, total, held
             ts = now()
             faq_rows, doc_rows, ev_rows, gl_rows, vac_rows = [], [], [], [], []
             by_id = {f["id"]: f for f in faq}
+            only_admin = all(r.get("source") == "manual" for r in rows)
+            by_mid = {str(m["id"]): m for m in msgs}
+
+            def must_wait(mid, *texts):
+                """The unknown links that keep an item in Drafts. A link the admin uploaded is the admin's; it must really
+                be in that upload, because it is the model that says which message an item came from."""
+                bad = links.unknown_links(known, *texts)
+                m = by_mid.get(str(mid))
+                if bad and m and m.get("source") == "manual":
+                    own = " ".join([m.get("text") or ""] + [a.get("content") or "" for a in m.get("attachments", [])] + qr_links_of(mid, rows))
+                    bad = [u for u in bad if u not in own]
+                return bad
+
             for it in j["items"]:
                 if not it.get("relevant") or it.get("category") not in ("halal", "food", "cosmetic") or not it.get("question_en"):
                     continue
@@ -637,13 +659,14 @@ def run(sources, max_batches, dry, minutes=20, attachments=None):
                     "answer_formal_bm": it.get("answer_formal_bm", ""), "answer_layman_bm": it.get("answer_layman_bm", ""),
                     "source_refs": ";".join(sorted(set((old.get("source_refs", "").split(";") if old.get("source_refs") else []) + msg_ids(it))))[:500],
                     "confidence": it.get("confidence", "medium"),
-                    "status": "hidden" if old.get("status") == "hidden" else ("draft" if MARKER.search(" ".join(str(it.get(k, "")) for k in ("answer_formal_en", "answer_formal_bm", "answer_layman_en", "answer_layman_bm"))) else "published"),
+                    "status": "hidden" if old.get("status") == "hidden" else ("draft" if (not only_admin and links.unknown_links(known, *(it.get(k) for k in ANSWER_KEYS))) or MARKER.search(" ".join(str(it.get(k, "")) for k in ("answer_formal_en", "answer_formal_bm", "answer_layman_en", "answer_layman_bm"))) else "published"),
                     "created_at": old.get("created_at") or ts, "updated_at": ts, "model": f"{provider}:{model}",
                 }
-                if old.get("approved_at"):
+                if old.get("approved_at") or (old.get("status") == "published" and not only_admin):
                     # An admin approved or edited this answer (Wan, 31 Oct 2026: "I need to publish the
                     # same FAQ I approve"): it is theirs. A new message only adds its id to the sources;
                     # the words, the status and the dates stay exactly as they were approved.
+                    # The same holds for any published answer when the message came from a group (26 Dec 2026).
                     row = dict(old, source_refs=row["source_refs"])
                     faq_rows.append(row); by_id[rid] = row
                     continue
@@ -707,11 +730,15 @@ def run(sources, max_batches, dry, minutes=20, attachments=None):
                     qr = qr_link_for(e.get("source_msg_id"), rows)
                     if qr and safe_url(e.get("link")) not in ("", qr):
                         print(f"event {str(e.get('title'))[:60]!r}: QR link replaces the text link {safe_url(e.get('link'))}")
+                    wait = must_wait(e.get("source_msg_id"), qr or safe_url(e.get("link")), e.get("title"), e.get("title_bm"), e.get("venue"), e.get("description"),
+                                     *qr_links_of(e.get("source_msg_id"), rows))
+                    held += bool(wait)
                     ev_rows.append({"id": ids["EV"](), "title": e["title"], "title_bm": e.get("title_bm", ""), "date_start": e.get("date_start", ""), "date_end": e.get("date_end", ""), "venue": e.get("venue", ""),
                                     "poster_url": poster, "link": qr or safe_url(e.get("link")), "description": e.get("description", ""),
                                     # Group posters publish at once too (Wan, 20 Oct 2026: "all poster ...
                                     # from telegram and whatsapp is always automatic appear in the website").
-                                    "status": "published",
+                                    # A link on an unknown site waits for one click in Admin (links.py).
+                                    "status": "draft" if wait else "published",
                                     "source": e.get("source_msg_id", ""), "poster_file": poster_file,
                                     "kind": e.get("kind") if e.get("kind") in ("competency", "awareness", "executive", "auditor") else "other"})
             # Vacancies: every ad is read again on its own (words, then the
@@ -742,8 +769,11 @@ def run(sources, max_batches, dry, minutes=20, attachments=None):
                                     "category": v.get("category") if v.get("category") in ("halal", "food", "cosmetic") else "halal",
                                     "poster_url": poster, "poster_file": poster_file,
                                     # Vacancies from the groups publish at once too (Wan, 20 Oct 2026:
-                                    # "make sure telegram can read and appear"); Admin can hide one.
+                                    # "make sure telegram can read and appear"); Admin can hide one. A link on an
+                                    # unknown site waits for one click in Admin (links.py).
                                     "status": "published", "source": str(m["id"]), "updated_at": ts})
+                        if must_wait(m["id"], *(row[k] for k in VAC_KEYS if k != "apply_email"), *qr_links_of(m["id"], rows)):
+                            row["status"] = "draft"; held += 1
                         vac_rows.append(row)
                         j["vacancies"].append({"source_msg_id": m["id"]})
             for g in j["guidelines"]:
@@ -755,6 +785,8 @@ def run(sources, max_batches, dry, minutes=20, attachments=None):
                     gl_rows.append({"id": ids["GL"](), "category": g.get("category", "halal"), "title": g["title"], "title_bm": g.get("title_bm", ""), "summary_en": g.get("summary_en", ""),
                                     "summary_bm": g.get("summary_bm", ""), "link": safe_url(g.get("link")), "issuer": g.get("issuer", ""), "effective_date": "", "updated_at": ts, "status": "draft", "source": g.get("source_msg_id", "")})
 
+            if held:
+                print(f"{held} event(s) or vacancies so far wait in Drafts: a link on a site nobody has vouched for (links.py)")
             print(f"batch {batches}: {len(rows)} msgs → faq {len(faq_rows)} docs {len(doc_rows)} events {len(ev_rows)} guidelines {len(gl_rows)} vacancies {len(vac_rows)} via {provider}/{model}")
             if dry:
                 print(json.dumps({"faq": faq_rows, "documents": doc_rows, "events": ev_rows, "guidelines": gl_rows, "vacancies": vac_rows}, ensure_ascii=False, indent=1)[:4000])

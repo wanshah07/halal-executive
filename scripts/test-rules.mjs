@@ -127,4 +127,33 @@ const room = []
 reply = new Proxy({}, { get: (_, n) => { if (n !== 'AFIQ' || sent.model !== 'main-m') return busy; room.push(sent.max_tokens); return room.length === 1 ? [200, { choices: [{ message: { content: '' }, finish_reason: 'length' }] }] : said('second try') } })
 r = ctx.complete(ask, { fast: true, whole: true, max_tokens: 1500 }); assert.deepEqual([r.text, ...room], ['second try', 1500, 3000])
 assert.ok(!/MIRELD|AFIQ|KIOS|HTTP/.test(ctx.aiSorry('bm') + ctx.aiSorry('en')))
-console.log(`rules ok: ${cases.length} event cases in Code.gs and the page, AI check and its mails, Wanshah 3 backup, new key and model tests, lost rules, quick model down`)
+// ---- The public feed carries named columns only, and Code.gs and the snapshot name the same ones (26 Dec 2026) ----
+const py = fs.readFileSync(new URL('../.github/scrub_feed.py', import.meta.url), 'utf8')
+const stamps = /^STAMPS = "(.*)"/m.exec(py)[1]
+const pyFields = Object.fromEntries([...py.matchAll(/^ {4}"(\w+)": "([^"]*)"( \+ STAMPS)?,$/gm)].map((m) => [m[1], (m[2] + (m[3] ? stamps : '')).trim().split(/\s+/).sort()]))
+assert.deepEqual(pyFields, Object.fromEntries(Object.entries(ctx.PUBLIC_FIELDS).map(([k, v]) => [k, [...v].sort()])))
+const secret = { notes: 'from:admin someone@example.com', source: 'telegram--100123:9', source_msg_id: 'telegram-1:2', sender_hash: 'h', source_refs: 'x', verify_notes: '["p"]', added_by: 'someone@example.com', error: 'SECRET', drive_file_id: 'SECRET' }
+const tabs = { Documents: { id: 'DOC-1', title: 'Pekeliling', kind: 'circular', status: 'current' }, Events: { id: 'EV-1', title: 'Kursus', status: 'published', date_start: '2099-01-01' }, Vacancies: { id: 'VAC-1', title: 'Eksekutif Halal', status: 'published', created_at: new Date().toISOString() },
+  FAQ: { id: 'FAQ-1', question_en: 'Q', status: 'published' }, References: { id: 'REF-1', title: 'MPPHM', status: 'indexed' }, Runs: { ts: new Date().toISOString(), job: 'news', ok: true } }
+ctx.readTab = (n) => (tabs[n] ? [{ ...secret, ...tabs[n] }] : n === 'News' ? [{ id: 'N-1', title: 'T', source: 'Bernama' }] : []); ctx.rawStats = () => ({}); ctx.vacancyOver = () => false; ctx.readSettings = () => ({})
+const feed = ctx.publicData(), flat = JSON.stringify(feed)
+assert.ok(!/someone@example|telegram-|SECRET/.test(flat), 'no internal column in the public feed')
+assert.deepEqual([feed.documents[0].title, feed.events[0].title, feed.vacancies[0].title, feed.faq[0].id, feed.references[0].id, feed.news[0].source], ['Pekeliling', 'Kursus', 'Eksekutif Halal', 'FAQ-1', 'REF-1', 'Bernama'])
+
+// ---- Signing in: wrong codes are counted under the lock, over every address ----
+const box = {}, locks = { held: false, seen: 0 }
+ctx.CacheService = { getScriptCache: () => ({ get: (k) => { if (/^otp_wrong/.test(k)) { assert.ok(locks.held, 'the counter is read under the lock'); locks.seen++ } return box[k] ?? null }, put: (k, v) => { box[k] = v }, remove: (k) => { delete box[k] } }) }
+ctx.LockService = { getScriptLock: () => ({ tryLock: () => { assert.equal(locks.held, false); locks.held = true; return true }, releaseLock: () => { locks.held = false } }) }
+let uid = 0; ctx.Utilities.getUuid = () => String(++uid).padStart(32, '0')
+box['otp_a@b.c'] = '123456|0'
+assert.equal(ctx.loginVerify('a@b.c', '000000').error, ctx.loginVerify('nobody@b.c', '000000').error, 'the answer does not tell which e-mail is registered')
+assert.equal(box['otp_a@b.c'], '123456|1'); assert.ok(locks.seen > 0 && !locks.held)
+assert.equal(ctx.loginVerify('A@b.c ', ' 123456').ok, true); assert.equal(ctx.loginVerify('a@b.c', '123456').ok, false, 'a code works once')
+box['otp_a@b.c'] = '123456|0'; for (let i = 0; i < 5; i++) ctx.loginVerify('a@b.c', '1'); assert.equal(box['otp_a@b.c'], undefined, 'five wrong codes end it')
+for (let i = 0; i < 40; i++) { box['otp_a@b.c'] = '123456|0'; ctx.loginVerify('a@b.c', '1') }
+box['otp_a@b.c'] = '123456|0'; assert.equal(ctx.loginVerify('a@b.c', '123456').ok, false, 'after 30 wrong codes in an hour nothing is accepted')
+
+// ---- Only a file of this app may be copied to a public poster ----
+ctx.DriveApp = { getFileById: () => ({ getMimeType: () => 'image/png', getParents: () => ({ hasNext: () => false }) }) }
+assert.throws(() => ctx.posterFromDrive('someone-elses-file'), /outside the Halal Executive/)
+console.log(`rules ok: ${cases.length} event cases in Code.gs and the page, AI check and its mails, Wanshah 3 backup, new key and model tests, lost rules, quick model down, public columns, sign-in`)

@@ -4,8 +4,8 @@ process_raw.py already reuses an entry when the wording is close (match_faq),
 but the group asks the same question many ways ("BPJPH certificate with no
 expiry" / "Indonesian certificate without expiry date"). This pass finds
 look-alike pairs by shared words, asks the model which pairs are truly the
-same question, and keeps one: the published one, else the one with the fuller
-answer. The other gets status `duplicate` (kept, never shown, never a draft)
+same question, and keeps one: the published one, of two published ones the one
+that was there first, else the one with the fuller answer. The other gets status `duplicate` (kept, never shown, never a draft)
 and its source messages are added to the kept entry. Nothing is deleted
 (CLAUDE.md rule 6). Pairs already judged are remembered in STATE_DIR.
 
@@ -79,6 +79,10 @@ def main():
             keep, drop = b, a
         elif a.get("approved_at"):
             keep, drop = a, b
+        elif a.get("status") == b.get("status") == "published":
+            # Both on the site: the one that was there first stays. A longer newcomer from a group message must not
+            # take the place of a published answer (26 Dec 2026).
+            keep, drop = sorted((a, b), key=lambda r: (str(r.get("created_at") or ""), str(r["id"])))
         elif (b.get("status") == "published") > (a.get("status") == "published") or (b.get("status") == a.get("status") and fullness(b) > fullness(a)):
             keep, drop = b, a
         refs = sorted(set(filter(None, f"{keep.get('source_refs') or ''};{drop.get('source_refs') or ''}".split(";"))))

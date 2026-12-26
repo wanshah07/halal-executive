@@ -885,3 +885,13 @@
 71. **A quick model that is down is replaced by the main one first** (22 Dec 2026): `callProvider` in Code.gs and `_call` in `llm_router.py` ask the same AI's main model on 429/5xx before another AI is tried.
     Group messages go 12 to a call, not 25. The public feed and the Assistant/References replies no longer carry `model` (`noModel` in Code.gs); the status route still does, for Admin's card.
     Visitors' failed questions show `aiSorry`, never a gateway's own words (those go to the Apps Script log); a reply that is empty because the thinking used the room is asked again with twice as much.
+72. **Limits on what a group message publishes** (26 Dec 2026). Group items still publish by themselves (rules 44, 45), with three limits. (a) A group message never changes the words
+    of an answer that is already published, approved or not: it only adds its id to `source_refs`. Only a batch made wholly of
+    Admin uploads may. `dedupe_faq.py` keeps the older of two published answers, not the longer. (b) An event, vacancy or answer with a link (text or any QR code on the poster) on a site nobody has
+    vouched for waits in Admin -> Drafts: `pipeline/links.py`. Vouched for: `gov.my`, `edu.my`, a few standards bodies, the websites in the Directory and FHCB tabs, and the repository variable
+    `LINK_ALLOW` (comma list, e.g. `forms.gle,docs.google.com`). Form, short-link and social sites are never trusted through the Directory. `resolve_sahkan.py` leaves such an answer a draft too. An
+    admin's own link in the admin's own upload publishes as before. (c) `posterFromDrive` refuses a file outside the app's Drive folder.
+73. **The public feed is an allowlist** (26 Dec 2026): `PUBLIC_FIELDS` in Code.gs and the same lists in `.github/scrub_feed.py`. A new column shows on the site only when it is added to both
+    (`scripts/test-rules.mjs` fails when they differ). Pipeline logs name no files.
+74. **Admin codes are checked one at a time**: the counter runs under the script lock, 5 wrong tries end a code, 30 wrong codes in an hour (all addresses) stop sign-in until the next hour, and
+    every failure gives the same answer.
