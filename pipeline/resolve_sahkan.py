@@ -32,6 +32,7 @@ import sys
 import unicodedata
 
 import he_api
+import links
 import llm_router
 
 ANSWERS = ["answer_formal_en", "answer_layman_en", "answer_formal_bm", "answer_layman_bm"]
@@ -384,8 +385,11 @@ def main():
     # an answer whose text carries no [SAHKAN] marker is published. A point the
     # references could not confirm was already taken OUT of the text and kept in
     # verify_notes for the admin, so what is published only says what the sources say.
+    # One exception: a draft whose answer carries a link on a site nobody has vouched for waits for the admin (links.py).
+    known = links.known_hosts()
+    waits = lambda r: bool(links.unknown_links(known, *(r.get(f) for f in ANSWERS)))  # noqa: E731
     filled = lambda r: any(str(r.get(f) or "").strip() for f in ANSWERS)  # noqa: E731
-    up = [dict(r, status="published", updated_at=now()) for r in faq if r.get("status") == "draft" and filled(r) and not any(has_marker(r.get(f)) for f in ANSWERS) and str(r.get("question_en") or r.get("question_bm") or "").strip()]
+    up = [dict(r, status="published", updated_at=now()) for r in faq if r.get("status") == "draft" and filled(r) and not waits(r) and not any(has_marker(r.get(f)) for f in ANSWERS) and str(r.get("question_en") or r.get("question_bm") or "").strip()]
     # A published entry with no answer text at all (FAQ-0800, a vacancy question published blank on 11 Nov 2026)
     # goes back to Drafts, where the admin writes the answer or deletes it. An approved row is the admin's.
     blank = [dict(r, status="draft", updated_at=now()) for r in faq if r.get("status") == "published" and not r.get("approved_at") and not filled(r)]
@@ -473,7 +477,9 @@ def main():
         # Every marker is filled or taken out of the text (check() refuses a reply
         # that leaves one), so the answer is published; points still unconfirmed
         # stay in verify_notes for the admin, never in the answer.
-        if new.get("status") != "hidden":
+        if new.get("status") == "draft" and waits(new):
+            print(f"[hold] {row['id']}: a link on an unknown site; an admin publishes it")
+        elif new.get("status") != "hidden":
             new["status"] = "published"
         new["verified_at"] = now()
         if any(new[f] != row.get(f) for f in ANSWERS):

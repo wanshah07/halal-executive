@@ -40,6 +40,7 @@ jobs:
       BRAVE_API_KEY: ${{ secrets.BRAVE_API_KEY }}
       WEB_SEEDS: ${{ vars.WEB_SEEDS }}
       WEB_ALLOW: ${{ vars.WEB_ALLOW }}
+      LINK_ALLOW: ${{ vars.LINK_ALLOW }}   # extra sites whose links group items may publish by themselves (pipeline/links.py)
       MIRELD_TIMEOUT: '45'
       PYTHONUNBUFFERED: '1'  # a phase stopped at its limit keeps what it printed (the organiser's lines were lost)
       STATE_DIR: ${{ github.workspace }}/.state

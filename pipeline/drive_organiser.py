@@ -317,7 +317,7 @@ def sweep_drive(docs, new_doc_id, per_run=20):
                     "received_at": f.get("modified") or "", "updated_at": f.get("modified") or "", "status": "inbox",
                     "notes": "from:drive sweep; halal certificate found in Drive; awaiting organiser"})
         checked.add(fid)
-        print("certificate found in Drive:", f.get("name"), f.get("path"))
+        print("certificate found in Drive:", out[-1]["id"])   # the log is public: no file name
     try:
         STATE.mkdir(parents=True, exist_ok=True)
         f_checked.write_text(json.dumps(sorted(checked)[-5000:]))

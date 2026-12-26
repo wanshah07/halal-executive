@@ -302,12 +302,33 @@ function rawStats() {
 function aiSorry(lang) { return lang === 'bm' ? 'AI tidak dapat menjawab buat masa ini. Sila cuba lagi sebentar lagi.' : 'The AI cannot answer right now. Please try again in a few minutes.'; }
 // Which model wrote something is for Admin only (Wan, 22 Dec 2026: "Hide model names").
 function noModel(r) { if (r && typeof r === 'object') { delete r.model; delete r.first_error; } return r; }
+// What the public feed may carry, column by column (26 Dec 2026). A column that is not named here stays in the Sheet, so a
+// new or internal one can never reach the site by itself.
+// .github/scrub_feed.py holds the same lists for the snapshot; scripts/test-rules.mjs fails when the two differ.
+var STAMPS = ['status', 'created_at', 'updated_at', 'published_at'];
+var PUBLIC_FIELDS = {
+  faq: ['id', 'category', 'subcategory', 'question_en', 'question_bm', 'answer_formal_en', 'answer_layman_en', 'answer_formal_bm', 'answer_layman_bm', 'confidence'].concat(STAMPS),
+  guidelines: ['id', 'category', 'title', 'title_bm', 'summary_en', 'summary_bm', 'link', 'issuer', 'effective_date'].concat(STAMPS),
+  documents: ['id', 'title', 'kind', 'category', 'drive_url', 'version', 'supersedes_id', 'received_at'].concat(STAMPS),
+  certificates: ['id', 'company', 'cert_no', 'scheme', 'category', 'state', 'valid_from', 'valid_to', 'products', 'drive_url', 'doc_id', 'issuer', 'legal_authority', 'reg_no', 'issue_date', 'office_address', 'factory_address', 'scope'].concat(STAMPS),
+  events: ['id', 'title', 'title_bm', 'date_start', 'date_end', 'venue', 'poster_url', 'poster_file', 'link', 'description', 'kind'].concat(STAMPS),
+  news: ['id', 'title', 'url', 'source', 'published_at', 'fetched_at', 'expires_at', 'summary_en', 'summary_bm', 'category'],   // source: the newspaper
+  fhcb: ['id', 'no', 'country', 'name', 'kind', 'address', 'persons', 'tel', 'fax', 'email', 'website', 'logo_url', 'note', 'source_ref', 'source_page', 'effective_date'].concat(STAMPS),
+  vacancies: ['id', 'title', 'title_bm', 'employer', 'location', 'state', 'job_type', 'salary', 'requirements', 'description', 'apply_link', 'apply_email', 'apply_phone', 'closing_date', 'category', 'poster_url', 'poster_file'].concat(STAMPS),
+  directory: ['id', 'type', 'subtype', 'name', 'coverage', 'state', 'country', 'address', 'pic', 'phone', 'email', 'website', 'website2', 'accreditation', 'description', 'trainers', 'logo_url', 'source_ref'].concat(STAMPS),
+  references: ['id', 'title', 'issuer', 'edition', 'category', 'pages', 'summary_en', 'summary_bm', 'key_points', 'indexed_at'],
+  runs: ['ts', 'job', 'provider', 'processed', 'ok'],
+};
+function publicRows(key, rows) {
+  var keep = PUBLIC_FIELDS[key];
+  return rows.map(function (r) { var o = {}; keep.forEach(function (k) { if (r[k] !== undefined) o[k] = r[k]; }); return o; });
+}
 function publicData() {
   var settings = stripLlm(readSettings());
   var now = Date.now();
   var stats = rawStats();
   var runs = readTab('Runs').sort(function (a, b) { return Date.parse(b.ts) - Date.parse(a.ts); }).slice(0, 20);
-  return {
+  var out = {
     settings: settings,
     // Open points to confirm are for the admin only.
     // source_refs are WhatsApp message ids, which carry the group id (a phone
@@ -330,6 +351,8 @@ function publicData() {
     }),
     runs: runs.map(noModel), raw_stats: stats, generated_at: new Date().toISOString(),
   };
+  Object.keys(PUBLIC_FIELDS).forEach(function (k) { out[k] = publicRows(k, out[k]); });
+  return out;
 }
 
 // ---------- POST: writes ----------
@@ -508,23 +531,35 @@ function loginRequest(email) {
   return generic;
 }
 
+// The check runs under the script lock, one at a time, and wrong codes are also counted over every address
+// (26 Dec 2026). One answer for every failure, so the form does not tell which e-mails are registered.
+var OTP_TRIES = 5, OTP_WRONG_PER_HOUR = 30;
 function loginVerify(email, code) {
   email = String(email || '').trim().toLowerCase();
-  var c = CacheService.getScriptCache(), v = c.get('otp_' + email);
-  if (!v) return { ok: false, error: 'The code has expired. Ask for a new one.' };
-  var parts = v.split('|'), tries = parseInt(parts[1], 10) + 1;
-  if (String(code || '').trim() !== parts[0]) {
-    if (tries >= 5) { c.remove('otp_' + email); return { ok: false, error: 'Too many wrong codes. Ask for a new one.' }; }
-    c.put('otp_' + email, parts[0] + '|' + tries, 600);
-    return { ok: false, error: 'That code is not right. Check the latest email.' };
-  }
-  c.remove('otp_' + email);
+  var no = { ok: false, error: 'That code is not right or has expired. Check the latest email, or ask for a new code.' };
+  if (!CacheService.getScriptCache().get('otp_' + email)) return no; // nothing to check: do not hold the lock
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(15000)) return { ok: false, error: 'Busy, try again in a minute.' };
+  try { if (!otpMatches(email, code)) return no; } finally { lock.releaseLock(); }
   var session = newToken(), P = props(), now = Date.now();
   // Drop expired sessions while we are here.
   var all = P.getProperties();
   Object.keys(all).forEach(function (k) { if (k.indexOf('sess_') === 0) { try { if (JSON.parse(all[k]).x < now) P.deleteProperty(k); } catch (e) { P.deleteProperty(k); } } });
   P.setProperty(sessKey(session), JSON.stringify({ e: email, x: now + SESSION_MS }));
   return { ok: true, session: session, email: email, expires_in: SESSION_MS / 1000 };
+}
+
+// True once, for the right code. Only call it under the script lock.
+function otpMatches(email, code) {
+  var c = CacheService.getScriptCache(), v = c.get('otp_' + email);
+  if (!v) return false;
+  var parts = v.split('|'), tries = parseInt(parts[1], 10) + 1, hour = 'otp_wrong_' + Math.floor(Date.now() / 3600000);
+  var wrong = parseInt(c.get(hour) || '0', 10);
+  if (wrong >= OTP_WRONG_PER_HOUR) return false; // the right code is refused too, or guessing would go on
+  if (String(code || '').trim() === parts[0]) { c.remove('otp_' + email); return true; }
+  c.put(hour, String(wrong + 1), 3700);
+  if (tries >= OTP_TRIES) c.remove('otp_' + email); else c.put('otp_' + email, parts[0] + '|' + tries, 600);
+  return false;
 }
 
 // Admin sessions live in Script Properties, not the cache: the cache may drop
@@ -2756,6 +2791,7 @@ function posterFromLink(u) {
 // the same as a poster uploaded in Admin. The inbox original stays private.
 function posterFromDrive(fileId) {
   var src = DriveApp.getFileById(String(fileId)), mime = src.getMimeType();
+  assertUnderDriveRoot(src); // the copy is shared by link: only a file of this app may ever be made public
   if (!/^image\/|^application\/pdf$/.test(mime)) throw new Error('not a picture or PDF');
   var f = src.makeCopy(src.getName(), folder('30 Posters'));
   f.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);

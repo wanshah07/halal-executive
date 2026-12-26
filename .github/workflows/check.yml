@@ -3,7 +3,7 @@ name: Check
 # Apps Script refuses to save a file with a syntax error.
 on:
   push:
-    paths: ['apps-script/**', 'pipeline/**', 'src/lib/**', 'scripts/**', '.github/workflows/check.yml']
+    paths: ['apps-script/**', 'pipeline/**', 'src/lib/**', 'scripts/**', '.github/workflows/check.yml', '.github/*_feed.py']
   pull_request:
   workflow_dispatch:
 permissions: { contents: read }
