@@ -17,7 +17,7 @@ Settings for all three go in one file, `collectors/.env`. Copy
 
 ```
 HE_API_URL=https://script.google.com/macros/s/…/exec
-HE_INGEST_TOKEN=…               # printed by setup() / showSecrets() in Apps Script
+HE_INGEST_TOKEN=…               # COLLECTOR_INGEST_TOKEN from showSecrets() in Apps Script
 HE_GROUP_NAME=Halal Executive   # exact group title; `npm run groups` lists yours
 ```
 
@@ -114,7 +114,7 @@ Open the server's SSH window and run:
     curl -fsSL https://raw.githubusercontent.com/wanshah07/halal-executive/main/collectors/cloud/setup-debian.sh | bash
 
 It installs Node.js 22, Chromium and pm2, adds 2 GB of swap, asks for the
-Apps Script URL, INGEST_TOKEN and group id, shows the QR code to scan, and
+Apps Script URL, COLLECTOR_INGEST_TOKEN and group id, shows the QR code to scan, and
 leaves the collector running under pm2 (restarts on crash and on reboot).
 Stop the PC copy afterwards (`pm2 delete he-whatsapp` on the PC): two linked
 sessions send every message twice (the Sheet de-duplicates by message id, but

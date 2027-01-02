@@ -44,7 +44,7 @@ echo "== 2/5 Code =="
 cd ~
 if [ -d halal-executive ]; then git -C halal-executive pull -q; else git clone -q https://github.com/wanshah07/halal-executive.git; fi
 cd ~/halal-executive/collectors/telegram
-npm install --omit=dev --no-audit --no-fund >/dev/null
+# no packages to install since 2 Jan 2027 (bot.js)
 
 echo "== 3/5 Settings (collectors/.env) =="
 ENV=~/halal-executive/collectors/.env
@@ -52,7 +52,7 @@ touch "$ENV"; chmod 600 "$ENV"
 have() { grep -q "^$1=." "$ENV"; }
 setv() { grep -v "^$1=" "$ENV" > "$ENV.tmp" || true; printf '%s=%s\n' "$1" "$2" >> "$ENV.tmp"; mv "$ENV.tmp" "$ENV"; chmod 600 "$ENV"; }
 if ! have HE_API_URL; then read -rp "Apps Script web app URL (ends in /exec): " URL <"$IN"; setv HE_API_URL "$URL"; fi
-if ! have HE_INGEST_TOKEN; then read -rsp "INGEST_TOKEN (hidden): " TOKEN <"$IN"; echo; setv HE_INGEST_TOKEN "$TOKEN"; fi
+if ! have HE_INGEST_TOKEN; then read -rsp "COLLECTOR_INGEST_TOKEN (hidden; from showSecrets() in Apps Script): " TOKEN <"$IN"; echo; setv HE_INGEST_TOKEN "$TOKEN"; fi
 if [ -n "$BOT" ]; then
   # The second bot's own settings go in collectors/.env.<name>; the Sheet URL and token above are shared.
   ENV=~/halal-executive/collectors/.env.$BOT; touch "$ENV"; chmod 600 "$ENV"

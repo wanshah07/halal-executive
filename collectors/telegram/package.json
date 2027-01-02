@@ -7,7 +7,7 @@
     "chats": "node collect.js --chats",
     "import": "node collect.js --import"
   },
-  "dependencies": {
-    "node-telegram-bot-api": "^0.66.0"
+  "engines": {
+    "node": ">=20.3"
   }
 }

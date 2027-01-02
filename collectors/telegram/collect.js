@@ -24,11 +24,11 @@
 // Telegram as Live, and the watchdog emails the admins when the beats stop),
 // and a message the Sheet could not take is kept on disk and sent again, so a
 // Google outage loses nothing.
-import TelegramBot from 'node-telegram-bot-api'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { ingest, post } from '../lib.js'
+import Bot from './bot.js'
 
 // More than one bot (Wan, 23 Oct 2026: "another telegram bot to read the
 // message"). HE_BOT=<name> (letters only, e.g. dua) makes this copy read its own
@@ -60,7 +60,7 @@ const MAX_FILE = 10 * 1024 * 1024 // same ceiling as Admin uploads; a bigger fil
 const MAX_OUTBOX = 300
 const STATE = new URL(BOT ? `./state-${BOT}.json` : './state.json', import.meta.url)
 const hash = (s) => crypto.createHash('sha256').update(SALT + String(s)).digest('hex')
-const botOpts = (polling) => ({ polling, ...(process.env.TELEGRAM_API_BASE ? { baseApiUrl: process.env.TELEGRAM_API_BASE } : {}) })
+const newBot = () => new Bot(TOKEN, process.env.TELEGRAM_API_BASE || undefined)
 const isOurs = (c) => !!c && ['group', 'supergroup'].includes(c.type) && (CHAT_ID ? String(c.id) === CHAT_ID : String(c.title || '').trim().toLowerCase() === GROUP.trim().toLowerCase())
 
 const MIME = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', gif: 'image/gif', pdf: 'application/pdf', doc: 'application/msword', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', xls: 'application/vnd.ms-excel', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', ppt: 'application/vnd.ms-powerpoint', pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', txt: 'text/plain' }
@@ -105,10 +105,10 @@ if (!TOKEN) { console.error('TELEGRAM_BOT_TOKEN is missing. Put it in collectors
 
 // npm run chats: every group the bot has been shown a message from, with its id.
 if (process.argv.includes('--chats')) {
-  const bot = new TelegramBot(TOKEN, botOpts(false))
+  const bot = newBot()
   const me = await bot.getMe()
   const seen = new Map()
-  for (const u of await bot.getUpdates({ timeout: 0, limit: 100 })) {
+  for (const u of await bot.call('getUpdates', { timeout: 0, limit: 100 })) {
     const m = u.message || u.edited_message || u.my_chat_member
     const c = m && m.chat
     if (c) seen.set(c.id, c)
@@ -144,23 +144,20 @@ async function send(row) {
   }
 }
 
-const bot = new TelegramBot(TOKEN, botOpts(false))
+const bot = newBot()
 let me
 try { me = await bot.getMe() } catch (e) { console.error('Telegram refused the token:', e.message || e); process.exit(1) }
-await bot.deleteWebHook().catch(() => {}) // polling and a webhook cannot both be on
+await bot.deleteWebhook().catch(() => {}) // polling and a webhook cannot both be on
 if (CHAT_ID) {
   await bot.getChat(CHAT_ID).then((c) => console.log(`Reading "${c.title}" (${c.id})`)).catch((e) => console.error(`The bot cannot see chat ${CHAT_ID} (${e.message || e}). Add it to the group first.`))
 } else console.log(`Reading the group titled "${GROUP}". Set TELEGRAM_CHAT_ID (npm run chats) to pin it by id.`)
-bot.startPolling()
 console.log(`Telegram polling as @${me.username}…`)
 
-let pollErrors = 0
-bot.on('polling_error', (e) => {
-  pollErrors++
+const pollError = (e) => {
   const msg = String((e && e.message) || e)
   if (/409/.test(msg)) console.error('Another copy of this bot is polling (409). Stop the other one: pm2 delete he-telegram on the old machine.')
   else console.error('polling error:', msg.slice(0, 200))
-})
+}
 
 // Where a forwarded message came from, and when it was first sent.
 const origin = (m) => {
@@ -171,7 +168,7 @@ const origin = (m) => {
   return { when, chat, who }
 }
 const told = new Set()
-bot.on('message', async (m) => {
+const onMessage = async (m) => {
   try {
     const direct = m.chat && m.chat.type === 'private'
     if (!isOurs(m.chat) && !direct) return
@@ -204,7 +201,8 @@ bot.on('message', async (m) => {
     await send(row)
     if (direct) bot.sendMessage(m.chat.id, `Received${row.attachments.length ? ` with ${row.attachments.length} file` : ''}. It is read in the next run (within about 30 minutes).`).catch(() => {})
   } catch (e) { console.error('message not handled:', e.message || e) }
-})
+}
+bot.listen(onMessage, pollError)
 
 // Check in every 5 minutes. Two failed checks in a row: exit, and pm2 starts a
 // fresh copy. The watchdog in Apps Script emails the admins when beats stop.
@@ -213,11 +211,10 @@ const beat = async () => {
   let st = 'CONNECTED'
   try { await Promise.race([bot.getMe(), new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 30000))]) } catch { st = 'UNKNOWN' }
   bad = st === 'CONNECTED' ? 0 : bad + 1
-  await post('heartbeat', { source: 'telegram' + BOT, group: GROUP, last_msg: state.lastTs || '', version: 'collector-1', state: st })
+  await post('heartbeat', { source: 'telegram' + BOT, group: GROUP, last_msg: state.lastTs || '', version: 'collector-2', state: st })
     .catch((e) => console.error('heartbeat failed:', e.message || e))
-  pollErrors = 0
   flush()
   if (bad >= 2) { console.error(new Date().toISOString(), 'Telegram unreachable twice in a row; restarting'); process.exit(1) }
 }
 beat(); setInterval(beat, 5 * 60 * 1000)
-for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { bot.stopPolling().finally(() => process.exit(0)) })
+for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { bot.stop.abort(); process.exit(0) })

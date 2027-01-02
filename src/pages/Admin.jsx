@@ -698,7 +698,7 @@ export default function Admin({ lang, data, onSaved, onSession }) {
   }, [data])
   useEffect(() => {
     if (!sess) return
-    adminPost('admins_get').then((r) => { setAdmins(r.emails); setOwner(r.owner) }).catch(() => { setSess(null) })
+    adminPost('admins_get').then((r) => { setAdmins(r.emails); setOwner(r.owner) }).catch(() => { if (!getSession()) setSess(null) }) // Google being busy is not a sign-out; a refused session was cleared by adminPost
   }, [sess])
 
   if (!sess) return <SignIn lang={lang} onIn={setSess} />

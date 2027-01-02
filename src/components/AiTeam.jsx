@@ -27,7 +27,7 @@ export default function AiTeam({ lang, runs, sample, compact = false, embedded =
   useEffect(() => {
     let live = true
     if (!API_URL) { setSt(sample || null); return }
-    const load = () => aiStatus().then((s) => live && setSt(s)).catch((e) => live && setErr(String(e.message || e)))
+    const load = () => aiStatus(!compact).then((s) => live && setSt(s)).catch((e) => live && setErr(String(e.message || e)))
     load(); const id = setInterval(load, 5 * 60e3)
     return () => { live = false; clearInterval(id) }
   }, [])
@@ -87,7 +87,7 @@ function Caps({ lang, c, p, state, center, onlyWorking }) {
   const off = state === 'offline'
   const img = p && p.sees
   const items = c.image
-    ? [['cap_read_image', img], ['cap_make_image', !!(p && p.fast_model)]]
+    ? [['cap_read_image', img], ['cap_make_image', !!(p && (p.makes || p.fast_model))]]
     : [['cap_read', true], ['cap_write', true], ['cap_read_image', img]]
   return (
     <div className={`flex flex-wrap gap-1 my-1 ${center ? 'justify-center' : ''}`}>

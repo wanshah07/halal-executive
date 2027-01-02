@@ -901,3 +901,8 @@
     (c) The page trusts a snapshot for 6.5 hours (`SNAPSHOT_FRESH_MS`); keep it above the 5.5. (d) References: twice a day, every 3 hours while one is unread. (e) `second_watch.py` allows 450 minutes without a run.
 76. **A WhatsApp link that ended is told at once** (2 Jan 2027). The collector restarts itself every half hour while it waits for a link, so its state was never an hour old and the second watcher stayed silent from
     24 Dec to 2 Jan. State QR is now a problem by itself, and so is 72 hours with no group message; `tickWatch` no longer mails "working again" for the STARTING in between; the Overview shows Live only when CONNECTED.
+77. **Collectors use the restricted key and no Telegram library** (2 Jan 2027). `collectors/.env` `HE_INGEST_TOKEN` must be `COLLECTOR_INGEST_TOKEN` (showSecrets()): it can only add messages and check in. `INGEST_TOKEN` can change and
+    delete everything and belongs in GitHub only. The Telegram collector talks to the Bot API through its own `bot.js` (`collector-2`, no packages; `node-telegram-bot-api` had critical holes); test: `node collectors/telegram/test-collector.mjs`.
+78. **The public `status` route names no model, gateway or error** (`publicStatus` in Code.gs, 2 Jan 2027). Admin's card reads `ai_status`, which needs a sign-in. A new status field is Admin-only unless added to `publicStatus`.
+79. **Nothing is asked twice of the AI or the web for no reason** (2 Jan 2027). `news_sweep.py` remembers headlines the AI turned down (`.state/news_rejected.json`, 4 days; one the AI skipped is asked again). `find_sources.py` is paused in the
+    automatic jobs until the secret `BRAVE_API_KEY` exists, because the keyless search failed for every point; the `sources` job still runs it by hand.

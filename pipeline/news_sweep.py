@@ -13,6 +13,7 @@ import datetime as dt
 import hashlib
 import json
 import os
+import pathlib
 import re
 import sys
 import time
@@ -23,6 +24,8 @@ import he_api
 import llm_router
 from prompts import NEWS_SYSTEM
 
+# Headlines the AI already turned down: the same ones came back to it every 6 hours for 3 days (2 Jan 2027).
+SEEN = pathlib.Path(os.environ.get("STATE_DIR", pathlib.Path(__file__).parent / ".state")) / "news_rejected.json"
 TTL_H = int(os.environ.get("NEWS_TTL_HOURS", "72"))
 # Google News sorts a search by relevance, so without "when:3d" a halal
 # search returns 100 old stories and nothing from the last 72 hours
@@ -47,6 +50,15 @@ def iso(t):
     return dt.datetime.fromtimestamp(time.mktime(t), dt.timezone.utc).replace(microsecond=0).isoformat() if t else ""
 
 
+def load_rejected(now):
+    try:
+        old = json.loads(SEEN.read_text())
+    except (OSError, ValueError):
+        return {}
+    limit = (now - dt.timedelta(hours=TTL_H + 24)).isoformat()
+    return {k: v for k, v in old.items() if v > limit}
+
+
 def run():
     feeds = [f for f in os.environ.get("NEWS_FEEDS", "").split(",") if f.strip()] or DEFAULT_FEEDS
     now = dt.datetime.now(dt.timezone.utc).replace(microsecond=0)
@@ -54,7 +66,8 @@ def run():
     expired = [r["id"] for r in existing if r.get("expires_at") and dt.datetime.fromisoformat(str(r["expires_at"]).replace("Z", "+00:00")) < now]
     if expired:
         he_api.delete("News", expired); print("expired", len(expired))
-    have = {r["id"] for r in existing}
+    rejected = load_rejected(now)
+    have = {r["id"] for r in existing} | set(rejected)
     fresh, seen_titles = [], {re.sub(r"\s+-\s+[^-]+$", "", r.get("title", "")).strip().lower() for r in existing}
     for url in feeds:
         try:
@@ -84,11 +97,15 @@ def run():
         items = out["json"].get("items", [])
         print(f"{len(chunk)} headlines: {len(items)} judged, {sum(bool(it.get('relevant')) for it in items)} relevant")
         for it in items:
+            if it.get("relevant") is False and str(it.get("i", "")).isdigit() and int(it["i"]) < len(chunk):
+                rejected[chunk[int(it["i"])]["id"]] = now.isoformat()
             if it.get("relevant") and 0 <= int(it.get("i", -1)) < len(chunk):
                 c = chunk[int(it["i"])]
                 rows.append({**c, "fetched_at": now.isoformat(), "expires_at": (now + dt.timedelta(hours=TTL_H)).isoformat(), "summary_en": it.get("summary_en", ""), "summary_bm": it.get("summary_bm", ""), "category": it.get("category", "halal")})
     if rows:
         he_api.upsert("News", rows)
+    SEEN.parent.mkdir(parents=True, exist_ok=True)
+    SEEN.write_text(json.dumps(rejected))
     he_api.run_log("news_sweep", provider, model, len(rows), not err, err)
     print(f"added {len(rows)} of {len(fresh)} headlines via {provider}/{model}" + (f"; FAILED {err}" if err else ""))
     return 1 if err else 0

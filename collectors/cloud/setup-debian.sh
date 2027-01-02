@@ -37,7 +37,7 @@ echo "== 4/6 Settings (collectors/.env) =="
 ENV=~/halal-executive/collectors/.env
 if [ ! -s "$ENV" ]; then
   read -rp "Apps Script web app URL (ends in /exec): " URL </dev/tty
-  read -rp "INGEST_TOKEN: " TOKEN </dev/tty
+  read -rsp "COLLECTOR_INGEST_TOKEN (hidden; from showSecrets() in Apps Script): " TOKEN </dev/tty
   read -rp "WhatsApp group id (ends in @g.us; npm run groups prints it): " GID </dev/tty
   umask 077
   printf 'HE_API_URL=%s\nHE_INGEST_TOKEN=%s\nHE_GROUP_ID=%s\nHE_BROWSER=/usr/bin/chromium\n' "$URL" "$TOKEN" "$GID" > "$ENV"

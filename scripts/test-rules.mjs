@@ -162,4 +162,14 @@ assert.deepEqual([...ctx.lanesToRun({ new: 0, files_waiting: 0 }, false)], [])
 assert.deepEqual([...ctx.lanesToRun({ new: 3, files_waiting: 3 }, false)], ['uploads'])
 assert.deepEqual([...ctx.lanesToRun({ new: 3, files_waiting: 0 }, false)], ['process_whatsapp'])
 assert.deepEqual([...ctx.lanesToRun({ new: 0 }, true)], ['process_whatsapp', 'uploads'])
+
+// ---- A reader's status says whether a robot works, never which model or gateway ----
+{
+  const real = ctx.aiStatus
+  ctx.aiStatus = () => ({ ok: true, checked_at: 'now', mode: 'auto', providers: { AFIQ: { name: 'Wanshah 1', provider: 'AFIQ', host: 'gate.example', key: true, reachable: true, answers: false, problem: 'HTTP 401', model: 'glm', fast_model: 'glm-q', last_model: 'glm', sees: true }, KIOS: { name: 'Wanshah 3', role: 'image', key: true, reachable: true, fast_model: 'img-2' } } })
+  const pub = JSON.parse(JSON.stringify(ctx.publicStatus()))
+  assert.ok(!/gate\.example|glm|img-2|401/.test(JSON.stringify(pub)))
+  assert.equal(pub.providers.AFIQ.answers, false); assert.equal(pub.providers.KIOS.makes, true); assert.equal(pub.providers.AFIQ.makes, false)
+  ctx.aiStatus = real
+}
 console.log(`rules ok: ${cases.length} event cases in Code.gs and the page, AI check and its mails, Wanshah 3 backup, new key and model tests, lost rules, quick model down, public columns, sign-in`)

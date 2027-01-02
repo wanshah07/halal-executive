@@ -89,6 +89,8 @@ jobs:
               else RC=1; python phase.py "$JOB" failed "$name: failed (exit $c); see the GitHub log" || true; fi
             fi
           }
+          # "Find official sources" is paused until there is a search key (secret BRAVE_API_KEY): without one the web search
+          # failed for every point (2 Jan 2027). The job "sources" still runs it by hand.
           case "$JOB" in
             process_whatsapp)
               # The files lane (uploads) has its own start: Apps Script's timer when a file waits, and every Admin upload.
@@ -100,7 +102,7 @@ jobs:
             process_facebook)
               phase 24 "Read Facebook posts" python process_raw.py --source facebook --minutes 20
               phase 6  "Fill SAHKAN from references" python resolve_sahkan.py
-              phase 10 "Find official sources for open points" python find_sources.py --minutes 8 ;;
+              [ -z "$BRAVE_API_KEY" ] || phase 10 "Find official sources for open points" python find_sources.py --minutes 8 ;;
             uploads)
               phase 10 "Read Admin uploads and group files" python process_raw.py --source manual,whatsapp,telegram --attachments only --minutes 8
               phase 10 "File documents and certificates" python drive_organiser.py ;;
@@ -109,12 +111,12 @@ jobs:
             references)
               phase 40 "Review references" python index_references.py --audit
               phase 10 "Fill SAHKAN from references" python resolve_sahkan.py
-              phase 10 "Find official sources for open points" python find_sources.py --minutes 8 ;;
+              [ -z "$BRAVE_API_KEY" ] || phase 10 "Find official sources for open points" python find_sources.py --minutes 8 ;;
             bench)      phase 10 "Time MIRELD and AFIQ" python llm_router.py --bench ;;
             sahkan)
               phase 4  "FHCB list from JAKIM MyIHAB" python seed_fhcb.py
               phase 28 "Fill SAHKAN from references" python resolve_sahkan.py --limit 400 --minutes 25
-              phase 12 "Find official sources for open points" python find_sources.py --limit 30 --minutes 10 ;;
+              [ -z "$BRAVE_API_KEY" ] || phase 12 "Find official sources for open points" python find_sources.py --limit 30 --minutes 10 ;;
             sources)    phase 14 "Find official sources for open points" python find_sources.py --limit 40 --minutes 12 ;;
             event_qr)   phase 20 "Read QR codes on event posters" python event_qr.py ;;
             reread_backup) phase 10 "Queue again what the backup read without its rules" python reread_backup.py --before "2026-12-22T17:30" ;;

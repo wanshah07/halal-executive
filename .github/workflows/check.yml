@@ -3,7 +3,7 @@ name: Check
 # Apps Script refuses to save a file with a syntax error.
 on:
   push:
-    paths: ['apps-script/**', 'pipeline/**', 'src/lib/**', 'scripts/**', '.github/workflows/check.yml', '.github/*_feed.py']
+    paths: ['apps-script/**', 'pipeline/**', 'collectors/**', 'src/lib/**', 'scripts/**', '.github/workflows/check.yml', '.github/*_feed.py']
   pull_request:
   workflow_dispatch:
 permissions: { contents: read }
@@ -18,6 +18,9 @@ jobs:
         run: node -e "require('vm').createScript(require('fs').readFileSync('apps-script/Code.gs','utf8'), {filename:'Code.gs'}); console.log('Code.gs ok')"
       - name: Event days and AI check, the same rule in Code.gs and the page
         run: node scripts/test-rules.mjs
+      - name: Telegram collector against a fake Telegram
+        working-directory: collectors/telegram
+        run: node test-collector.mjs
       - uses: actions/setup-python@v5
         with: { python-version: '3.12' }
       - name: Pipeline compiles

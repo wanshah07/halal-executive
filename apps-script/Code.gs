@@ -193,7 +193,7 @@ function doGet(e) {
   // or poster changed in Admin shows without waiting for the full feed.
   if (a === 'settings') { var st = stripLlm(readSettings()); delete st.seed_deleted; return json({ ok: true, settings: st }); }
   if (a === 'thumb') { if (!rate('thumb', 60, 60)) return json({ ok: false, error: 'Busy, try again in a minute.' }); return json(thumbFor(String(e.parameter.id || ''))); }
-  if (a === 'status') return json(aiStatus());
+  if (a === 'status') return json(publicStatus());
   return json({ ok: false, error: 'unknown action' });
 }
 
@@ -400,6 +400,7 @@ function doPost(e) {
     if (a === 'cert_state')   { needIngest(); return json(certFilesCheck(!!body.fresh)); }                   // which certificates still have their file in Drive (ingest token)
     if (a === 'llm_next')     { needIngest(); return json({ ok: true, provider: nextProvider() }); }
     if (a === 'llm_config')   { needIngest(); return json(llmConfigGet()); }                         // the pipeline reads the same choice
+    if (a === 'ai_status')    { needAdmin(); return json(aiStatus()); }                              // the full card: models, gateways, response times
     if (a === 'llm_models')   { needAdmin(); return json(llmModels(!!body.fresh)); }
     if (a === 'llm_test')     { needAdmin(); return json(llmTest(body)); }          // one real call, no Sheet write
     if (a === 'llm_config_save') { needAdmin(); return json(llmConfigSave(body)); } // validates first, locks only for the write
@@ -2731,6 +2732,15 @@ function talkProblems() {
 }
 function baseHost(url) { return String(url).replace(/^https?:\/\//, ''); }
 
+// What a reader may know about each robot: is it working and what can it do. Models, gateways and errors are Admin's (ai_status).
+function publicStatus() {
+  var s = aiStatus(), out = { ok: true, checked_at: s.checked_at, providers: {} };
+  Object.keys(s.providers).forEach(function (n) {
+    var p = s.providers[n];
+    out.providers[n] = { name: p.name, key: p.key, reachable: p.reachable, answers: p.answers, last_used: p.last_used, last_ok: p.last_ok, sees: p.sees, makes: p.role === 'image' && !!p.fast_model };
+  });
+  return out;
+}
 function aiStatus() {
   var cache = CacheService.getScriptCache(), hit = cache.get(AI_STATUS_KEY);
   if (hit) return JSON.parse(hit);

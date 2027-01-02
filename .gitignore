@@ -1,11 +1,12 @@
 node_modules/
 dist/
 .env
-.env.local
+.env.*
+!.env.example
 collectors/whatsapp/.wwebjs_auth/
 collectors/whatsapp/.wwebjs_cache/
 collectors/facebook/.fb-session/
-collectors/**/state.json
+collectors/**/state*.json
 __pycache__/
 pipeline/.state/
 *.log

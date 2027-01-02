@@ -35,7 +35,7 @@ async function fetchJson(url, init, delays) {
   }
   throw last || busy(0)
 }
-const READ_ACTIONS = new Set(['pipeline_status', 'wa_link', 'llm_config', 'llm_models', 'review_list', 'ref_list', 'event_list', 'vacancy_list', 'rows_list', 'cert_files', 'admins_get', 'whoami', 'raw_stats', 'img_config'])
+const READ_ACTIONS = new Set(['pipeline_status', 'wa_link', 'llm_config', 'ai_status', 'llm_models', 'review_list', 'ref_list', 'event_list', 'vacancy_list', 'rows_list', 'cert_files', 'admins_get', 'whoami', 'raw_stats', 'img_config'])
 
 // Public read. GET <API_URL>?action=data returns every published tab in one
 // JSON body (see apps-script/Code.gs). With no API_URL the page runs on the
@@ -376,9 +376,13 @@ export async function loadSettings() {
   } catch { return null }
 }
 
-// AI team status (cached 5 minutes on the server).
-export async function aiStatus() {
+// AI team status (cached 5 minutes on the server). A reader gets only whether each robot works;
+// full = Admin's card, with models, gateways and response times (needs a sign-in).
+export async function aiStatus(full = false) {
   if (!API_URL) return null
+  if (full) {
+    try { return await adminPost('ai_status') } catch (e) { if (!/unknown action/i.test(e.message || '')) throw e } // an older Code.gs
+  }
   return fetchJson(`${API_URL}?action=status`, {}, [2000, 5000])
 }
 
