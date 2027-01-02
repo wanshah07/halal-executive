@@ -8,18 +8,21 @@ on:
     branches: [main]
     paths: ['src/**', 'public/**', 'index.html', 'package*.json', 'vite.config.js', '.github/workflows/deploy.yml', '.github/*_feed.py']
   workflow_dispatch:
-  # Refresh the data snapshot (dist/data.json) after every pipeline run.
-  workflow_run:
-    workflows: [Pipeline]
-    types: [completed]
+  # No workflow_run on the Pipeline any more (2 Jan 2027): it rebuilt the site about 110 times a day, nearly always with
+  # the same content. The Pipeline starts this only when the public content changed (.github/feed_changed.py), and
+  # Apps Script's timer after an admin changed something.
 permissions:
   contents: read
   pages: write
   id-token: write
 concurrency: { group: pages, cancel-in-progress: true }
 jobs:
-  build:
+  build:   # one job, build and publish: two jobs were billed as two
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -52,12 +55,5 @@ jobs:
           VITE_API_URL: ${{ vars.VITE_API_URL || secrets.VITE_API_URL || secrets.HE_API_URL }}
       - uses: actions/upload-pages-artifact@v3
         with: { path: dist }
-  deploy:
-    needs: build
-    runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
       - id: deployment
         uses: actions/deploy-pages@v4

@@ -9,9 +9,10 @@ run-name: ${{ inputs.job || 'process_whatsapp' }}
 on:
   # No GitHub cron: on this repo it fired twice in ten hours. Apps Script's
   # time-driven triggers start every run through workflow_dispatch
-  # (apps-script/Code.gs, installTriggers): process_whatsapp every 30 min,
-  # references review every 3 h, news every 6 h, facebook ~2 am and
-  # organise ~3 am MYT. CLAUDE.md rule 14.
+  # (apps-script/Code.gs, installTriggers): every 30 min the lanes that have
+  # something waiting, both lanes every 6 h anyway; references twice a day, every
+  # 3 h while one is unread; news every 6 h, facebook ~2 am and organise ~3 am
+  # MYT. CLAUDE.md rules 14 and 75.
   workflow_dispatch:
     inputs:
       job:
@@ -47,8 +48,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
-        with: { python-version: '3.12' }
-      - run: pip install -r pipeline/requirements.txt
+        with: { python-version: '3.12', cache: pip, cache-dependency-path: pipeline/requirements.txt }
+      - run: pip install -q -r pipeline/requirements.txt
       - run: mkdir -p .state
       - name: Restore provider turn counter
         uses: actions/cache@v4
@@ -58,8 +59,9 @@ jobs:
           restore-keys: llm-turn-
       - name: Pick job
         id: pick
+        env: { ASKED: '${{ github.event.inputs.job }}' }
         run: |
-          j="${{ github.event.inputs.job }}"
+          j="$ASKED"
           echo "job=${j:-process_whatsapp}" >> "$GITHUB_OUTPUT"
       # Phase by phase, like the KKM complaints routine: each phase has its own
       # time box, reports to Admin → Progress when it starts and ends, and a
@@ -89,14 +91,7 @@ jobs:
           }
           case "$JOB" in
             process_whatsapp)
-              # Start the files lane first (Admin uploads, certificates): it runs
-              # beside this one and is done in minutes. Apps Script's tickPipeline
-              # starts the same lane a few seconds before this run (Code.gs), so
-              # only start it when none is queued or running: with both, every
-              # half hour ran uploads twice, 16 s apart (seen 29 Oct 2026).
-              lanes=$(GH_TOKEN="${{ github.token }}" gh run list --repo "${{ github.repository }}" --workflow pipeline.yml --limit 30 --json displayTitle,status --jq '[.[] | select(.displayTitle == "uploads" and (.status == "queued" or .status == "in_progress" or .status == "waiting" or .status == "pending" or .status == "requested"))] | length' 2>/dev/null || echo 0)
-              if [ "${lanes:-0}" != 0 ]; then python phase.py "$JOB" running "uploads lane already running" || true
-              else GH_TOKEN="${{ github.token }}" gh workflow run pipeline.yml --repo "${{ github.repository }}" --ref main -f job=uploads && python phase.py "$JOB" running "uploads lane started" || python phase.py "$JOB" failed "could not start the uploads lane"; fi
+              # The files lane (uploads) has its own start: Apps Script's timer when a file waits, and every Admin upload.
               phase 24 "Read group messages" python process_raw.py --source whatsapp,telegram --attachments none --minutes 20
               phase 6  "Merge repeated FAQ" python dedupe_faq.py
               phase 4  "FHCB list from JAKIM MyIHAB" python seed_fhcb.py
@@ -133,4 +128,6 @@ jobs:
           if { [ "$JOB" = process_whatsapp ] || [ "$JOB" = uploads ]; } && [ "$(cat "$STATE_DIR/more_waiting" 2>/dev/null)" = 1 ]; then
             GH_TOKEN="${{ github.token }}" gh workflow run pipeline.yml --repo "${{ github.repository }}" --ref main -f job="$JOB" && python phase.py "$JOB" running "more waiting: next run started" || true
           fi
+          # Refresh the page's snapshot only when what readers see changed.
+          if python ../.github/feed_changed.py; then GH_TOKEN="${{ github.token }}" gh workflow run deploy.yml --repo "${{ github.repository }}" --ref main || true; fi
           exit $RC

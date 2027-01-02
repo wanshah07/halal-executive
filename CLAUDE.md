@@ -895,3 +895,9 @@
     (`scripts/test-rules.mjs` fails when they differ). Pipeline logs name no files.
 74. **Admin codes are checked one at a time**: the counter runs under the script lock, 5 wrong tries end a code, 30 wrong codes in an hour (all addresses) stop sign-in until the next hour, and
     every failure gives the same answer.
+75. **Nothing runs for an empty queue** (Wan, 2 Jan 2027: "reduce minutes use"). Measured 30 Dec to 2 Jan: about 230 runs and 365 minutes a day, nearly all with nothing to do. Replaces "every 30 minutes" in rule 14 and "45 minutes"
+    in rule 25. (a) `tickPipeline` still ticks every 30 minutes, but starts only the lane with something waiting (`lanesToRun`), and both every 6 hours for what the queue does not show. (b) The site is no longer rebuilt after
+    every run: the Pipeline starts `deploy.yml` only when the public content changed or the snapshot is 5.5 h old (`.github/feed_changed.py`), Apps Script after an admin's change (`admin_changed`). Never put `workflow_run` back.
+    (c) The page trusts a snapshot for 6.5 hours (`SNAPSHOT_FRESH_MS`); keep it above the 5.5. (d) References: twice a day, every 3 hours while one is unread. (e) `second_watch.py` allows 450 minutes without a run.
+76. **A WhatsApp link that ended is told at once** (2 Jan 2027). The collector restarts itself every half hour while it waits for a link, so its state was never an hour old and the second watcher stayed silent from
+    24 Dec to 2 Jan. State QR is now a problem by itself, and so is 72 hours with no group message; `tickWatch` no longer mails "working again" for the STARTING in between; the Overview shows Live only when CONNECTED.

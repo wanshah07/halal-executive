@@ -81,7 +81,9 @@ def run():
         except llm_router.LLMError as e:
             err = str(e); print("LLM failed:", err, file=sys.stderr); break
         provider, model = out["provider"], out["model"]
-        for it in out["json"].get("items", []):
+        items = out["json"].get("items", [])
+        print(f"{len(chunk)} headlines: {len(items)} judged, {sum(bool(it.get('relevant')) for it in items)} relevant")
+        for it in items:
             if it.get("relevant") and 0 <= int(it.get("i", -1)) < len(chunk):
                 c = chunk[int(it["i"])]
                 rows.append({**c, "fetched_at": now.isoformat(), "expires_at": (now + dt.timedelta(hours=TTL_H)).isoformat(), "summary_en": it.get("summary_en", ""), "summary_bm": it.get("summary_bm", ""), "category": it.get("category", "halal")})

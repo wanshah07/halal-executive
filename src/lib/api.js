@@ -88,10 +88,10 @@ export function savedData() {
   return null
 }
 // A snapshot younger than this stands in for the live feed on a first visit.
-// The deploy rewrites data.json after every pipeline run (every 30 minutes,
-// plus a few minutes to build), so a fresh one carries what the Sheet carries;
-// an older one means the pipeline has stopped, and the live feed is asked.
-export const SNAPSHOT_FRESH_MS = 45 * 60 * 1000
+// The site is rebuilt when the public content changed, and at least every 6 hours
+// (.github/feed_changed.py), so a snapshot this young carries what the Sheet carries;
+// an older one means the rebuilding has stopped, and the live feed is asked.
+export const SNAPSHOT_FRESH_MS = 6.5 * 3600 * 1000
 export const snapshotFresh = (d) => !!d && d._snapshot === true && Date.now() - Date.parse(d._fetched) < SNAPSHOT_FRESH_MS
 
 // The snapshot comes split (Wan, 6 Nov 2026: "make faster to load";

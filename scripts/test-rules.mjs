@@ -156,4 +156,10 @@ box['otp_a@b.c'] = '123456|0'; assert.equal(ctx.loginVerify('a@b.c', '123456').o
 // ---- Only a file of this app may be copied to a public poster ----
 ctx.DriveApp = { getFileById: () => ({ getMimeType: () => 'image/png', getParents: () => ({ hasNext: () => false }) }) }
 assert.throws(() => ctx.posterFromDrive('someone-elses-file'), /outside the Halal Executive/)
+
+// ---- The timer starts only the lanes that have work, and both every 6 hours ----
+assert.deepEqual([...ctx.lanesToRun({ new: 0, files_waiting: 0 }, false)], [])
+assert.deepEqual([...ctx.lanesToRun({ new: 3, files_waiting: 3 }, false)], ['uploads'])
+assert.deepEqual([...ctx.lanesToRun({ new: 3, files_waiting: 0 }, false)], ['process_whatsapp'])
+assert.deepEqual([...ctx.lanesToRun({ new: 0 }, true)], ['process_whatsapp', 'uploads'])
 console.log(`rules ok: ${cases.length} event cases in Code.gs and the page, AI check and its mails, Wanshah 3 backup, new key and model tests, lost rules, quick model down, public columns, sign-in`)

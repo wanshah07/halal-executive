@@ -435,6 +435,7 @@ function doPost(e) {
 
     var lock = LockService.getScriptLock(); lock.waitLock(30000);
     try {
+      if (sessEmail) props().setProperty('admin_changed', '1');   // tickPipeline refreshes the page's snapshot
       if (a === 'admins_set')    { needAdmin(); return json(setAdminEmails(body.emails || [])); }
       if (a === 'manual_upload') { needAdmin(); var mu = manualUpload(body, sessEmail || 'token'); mu.run = autoRun(mu.chat ? 'process_whatsapp' : 'uploads'); return json(mu); }
       if (a === 'review_set')    { needAdmin(); return json(reviewSet(body.tab, body.id, body.status)); }
@@ -595,13 +596,13 @@ function runNow(b) {
   return { ok: true, job: job, message: 'Started. Results show here in 2-4 minutes.' };
 }
 
-function dispatchRun(job, token) {
+function dispatchRun(job, token, workflow) {
   token = token || props().getProperty('GITHUB_TOKEN');
   if (!token) throw new Error('GITHUB_TOKEN is not set in Script Properties.');
-  var r = UrlFetchApp.fetch('https://api.github.com/repos/' + GH_REPO + '/actions/workflows/pipeline.yml/dispatches', {
+  var r = UrlFetchApp.fetch('https://api.github.com/repos/' + GH_REPO + '/actions/workflows/' + (workflow || 'pipeline.yml') + '/dispatches', {
     method: 'post', contentType: 'application/json', muteHttpExceptions: true,
     headers: { Authorization: 'Bearer ' + token, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' },
-    payload: JSON.stringify({ ref: 'main', inputs: { job: job } }),
+    payload: JSON.stringify(workflow ? { ref: 'main' } : { ref: 'main', inputs: { job: job } }),
   });
   var code = r.getResponseCode();
   if (code !== 204) throw new Error('GitHub refused the run (' + code + '): ' + r.getContentText().slice(0, 160));
@@ -803,6 +804,8 @@ function tickWatch() {
     // Starting or loading is not a problem by itself: the collector restarts itself when stuck. Only 15 minutes of it is.
     else if (hb.state && hb.state !== 'CONNECTED' && stuck > WATCH_MIN) problems.whatsapp = 'WhatsApp has reported ' + hb.state + ' (not CONNECTED) for ' + stuck + ' minutes. Admin, Progress, WhatsApp: press Restart, and Link WhatsApp if it asks for a QR.';
   }
+  // The collector restarts itself while it waits for a link: STARTING in between is not "working again".
+  if (!problems.whatsapp && w.whatsapp && hb && hb.state !== 'CONNECTED') problems.whatsapp = w.whatsapp.msg;
   // Telegram is watched once it has checked in for the first time: until then
   // there is nothing to be late, so no mail about a collector nobody set up.
   var tg = collectorStatus().telegram;
@@ -895,14 +898,29 @@ function tickPipeline() {
     } finally { lock.releaseLock(); }
   }
   try { rawTriage(); } catch (e) { console.error('triage: ' + e); }
-  dispatchRun('process_whatsapp');
-  // Files lane: certificates and documents from the group and from Admin.
-  try { dispatchRun('uploads'); } catch (e) { console.error('uploads: ' + e); }
+  // Only when there is something to do (Wan, 2 Jan 2027: "reduce minutes use"): 96 runs a day started for an empty queue.
+  // Every 6 hours both lanes run anyway, for what the queue does not show: retries, the Drive sweep, open points.
+  var P = props(), now = Date.now(), all = now - Number(P.getProperty('last_full_run') || 0) > FULL_RUN_MS, work = lanesToRun(rawStats(), all);
+  work.forEach(function (job) { try { dispatchRun(job); } catch (e) { console.error(job + ': ' + e); all = false; } });
+  if (all) P.setProperty('last_full_run', String(now));
+  // An admin changed something: refresh the page's snapshot once, so a hidden item leaves it within the half hour.
+  if (P.getProperty('admin_changed')) { try { dispatchRun('deploy', '', 'deploy.yml'); P.deleteProperty('admin_changed'); } catch (e) { console.error('deploy: ' + e); } }
+}
+var FULL_RUN_MS = 6 * 3600e3 - 10 * 60e3;
+function lanesToRun(stats, all) {
+  var files = stats.files_waiting || 0, jobs = [];
+  if (all || (stats.new || 0) > files) jobs.push('process_whatsapp');
+  if (all || files > 0) jobs.push('uploads');
+  return jobs;
 }
 function tickNews() { dispatchRun('news'); }
 function tickOrganise() { dispatchRun('organise'); }
 function tickFacebook() { dispatchRun('process_facebook'); }
-function tickReferences() { dispatchRun('references'); }
+// Every 3 h while a reference still has to be read, else twice a day (an upload in Admin starts its own run at once).
+function tickReferences() {
+  var waiting = readTab('References').some(function (r) { return r.status === 'pending' || /^audit try/.test(String(r.error || '')); });
+  if (waiting || new Date().getUTCHours() % 12 < 3) dispatchRun('references');
+}
 function installTriggers() {
   var mine = ['tickPipeline', 'tickNews', 'tickOrganise', 'tickFacebook', 'tickReferences', 'tickWatch', 'dailyDigest', 'weeklyBackup'];
   ScriptApp.getProjectTriggers().forEach(function (t) { if (mine.indexOf(t.getHandlerFunction()) >= 0) ScriptApp.deleteTrigger(t); });

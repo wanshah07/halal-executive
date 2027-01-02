@@ -14,7 +14,8 @@ import sys
 import he_api
 
 STALE_MIN = 60          # a collector checks in every 5 minutes; an hour of silence is a real stop
-FEED_MIN = 90
+FEED_MIN = 450          # with nothing waiting the pipeline runs every 6 hours (rule 75)
+QUIET_H = 72            # a busy group silent for 3 days: more likely the link than the group
 
 
 def problems(feed, now=None):
@@ -35,9 +36,17 @@ def problems(feed, now=None):
         if age is None or age > STALE_MIN:
             out.append(f"{name}: no check-in for {'an unknown time' if age is None else str(round(age)) + ' minutes'} (the server or the collector on it is down).")
         elif hb.get("state") and hb.get("state") != "CONNECTED":
+            # QR = WhatsApp ended the link and only a person can restore it. The collector restarts itself every half hour
+            # while it waits, so its state is never an hour old: from 24 Dec 2026 nobody was told for 9 days.
             since = mins(hb.get("state_since"))
-            if since is None or since > STALE_MIN:
+            if name == "whatsapp" and hb.get("state") == "QR":
+                out.append(f"{name}: WhatsApp ended the link, last message {str(hb.get('last_msg') or 'unknown')[:16]} UTC (Admin, Progress, Link WhatsApp: type the code on the phone).")
+            elif since is None or since > STALE_MIN:
                 out.append(f"{name}: state {hb.get('state')} for {'a long time' if since is None else str(round(since)) + ' minutes'} (open Admin, Progress, Link WhatsApp).")
+    wa = cols.get("whatsapp") or {}
+    quiet = mins(wa.get("last_msg"))
+    if wa.get("state") == "CONNECTED" and quiet is not None and quiet > QUIET_H * 60:
+        out.append(f"whatsapp: connected, but no group message for {round(quiet / 60)} hours.")
     runs = feed.get("runs") or []
     newest = min((m for m in (mins(r.get("ts")) for r in runs) if m is not None), default=None)
     if newest is None or newest > FEED_MIN:
