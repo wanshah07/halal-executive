@@ -34,7 +34,8 @@ class SecondWatchTest(unittest.TestCase):
 
     def test_unlinked_whatsapp_is_told_at_once_and_a_silent_one_after_three_days(self):
         wa = {"ts": ago(1), "state": "QR", "state_since": ago(1), "last_msg": ago(13000)}
-        self.assertIn("ended the link", sw.problems(self.feed(collectors={"whatsapp": wa}), NOW)[0])
+        for state in ("QR", "STARTING"):   # it restarts itself while it waits
+            self.assertIn("not connected", sw.problems(self.feed(collectors={"whatsapp": {**wa, "state": state}}), NOW)[0])
         self.assertIn("no group message for 73 hours", sw.problems(self.feed(collectors={"whatsapp": {**wa, "state": "CONNECTED", "last_msg": ago(73 * 60)}}), NOW)[0])
 
     def test_pipeline_stopped_or_all_failing(self):

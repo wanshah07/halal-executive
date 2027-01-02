@@ -39,8 +39,10 @@ def problems(feed, now=None):
             # QR = WhatsApp ended the link and only a person can restore it. The collector restarts itself every half hour
             # while it waits, so its state is never an hour old: from 24 Dec 2026 nobody was told for 9 days.
             since = mins(hb.get("state_since"))
-            if name == "whatsapp" and hb.get("state") == "QR":
-                out.append(f"{name}: WhatsApp ended the link, last message {str(hb.get('last_msg') or 'unknown')[:16]} UTC (Admin, Progress, Link WhatsApp: type the code on the phone).")
+            # Between restarts it says STARTING for a minute: then the last message decides.
+            silent = mins(hb.get("last_msg"))
+            if name == "whatsapp" and (hb.get("state") == "QR" or (silent is not None and silent > 180)):
+                out.append(f"{name}: not connected (state {hb.get('state')}), last message {str(hb.get('last_msg') or 'unknown')[:16]} UTC (Admin, Progress, Link WhatsApp: type the code on the phone).")
             elif since is None or since > STALE_MIN:
                 out.append(f"{name}: state {hb.get('state')} for {'a long time' if since is None else str(round(since)) + ' minutes'} (open Admin, Progress, Link WhatsApp).")
     wa = cols.get("whatsapp") or {}
