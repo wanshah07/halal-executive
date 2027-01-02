@@ -15,7 +15,7 @@ on:
   workflow_dispatch:
     inputs:
       job:
-        description: process_whatsapp | uploads | bench | process_facebook | news | organise | references | sahkan | sources | event_qr | reread_backup
+        description: process_whatsapp | uploads | bench | process_facebook | news | organise | references | sahkan | sources | event_qr | reread_backup | faq_wording
         default: process_whatsapp
 permissions: { contents: read, actions: write }  # actions: start the uploads lane
 # Uploads and filing have their own lane, so a certificate uploaded in Admin
@@ -123,6 +123,7 @@ jobs:
             sources)    phase 14 "Find official sources for open points" python find_sources.py --limit 40 --minutes 12 ;;
             event_qr)   phase 20 "Read QR codes on event posters" python event_qr.py ;;
             reread_backup) phase 10 "Queue again what the backup read without its rules" python reread_backup.py --before "2026-12-22T17:30" ;;
+            faq_wording) phase 5 "Correct the wording of listed answers" python faq_wording.py ;;
             *) echo "unknown job"; exit 1 ;;
           esac
           python phase.py "$JOB" $([ $RC -eq 0 ] && echo done || echo failed) "run finished" || true
