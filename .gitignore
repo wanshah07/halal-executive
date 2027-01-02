@@ -6,7 +6,7 @@ collectors/whatsapp/.wwebjs_auth/
 collectors/whatsapp/.wwebjs_cache/
 collectors/facebook/.fb-session/
 collectors/**/state.json
-pipeline/__pycache__/
+__pycache__/
 pipeline/.state/
 *.log
 collectors/whatsapp/.last-exit.json
